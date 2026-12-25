@@ -832,7 +832,7 @@
     const noteObj = (pp.routine_notes || {})[today] || { mood: "", note: "" };
     const habits = state.workspace.habits_json || [];
     const shownHabits = habits.filter((h) => state.habitFilter === "All" || (h.cue || "Anytime") === state.habitFilter);
-    const last7 = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d.toISOString().slice(0, 10); });
+    const last7 = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
 
     c.innerHTML = `<div class="stack">
       <div class="grid-2">
@@ -1164,10 +1164,26 @@
     const r = await sbProxy("GET", "/rest/v1/dm_requests?select=*&order=updated_at.desc&limit=50");
     if (r.ok && Array.isArray(r.data)) { state.dms = r.data; if (state.tab === "community") renderCommunity($("content")); }
   }
+  async function loadSocialExtras() {
+    const [p, s, st] = await Promise.all([
+      sbProxy("GET", "/rest/v1/study_posts?select=*&order=created_at.desc&limit=40"),
+      sbProxy("GET", "/rest/v1/study_stories?select=*&order=created_at.desc&limit=30"),
+      sbProxy("GET", "/rest/v1/starred_messages?select=*&order=created_at.desc&limit=60"),
+    ]);
+    state.studyPosts = p.ok && Array.isArray(p.data) ? p.data : [];
+    state.studyStories = s.ok && Array.isArray(s.data) ? s.data : [];
+    state.starredMessages = st.ok && Array.isArray(st.data) ? st.data : [];
+    if (state.tab === "community") renderCommunity($("content"));
+  }
   async function openDmThread(dm) {
     state.activeDm = dm; state.activeComm = null; state.commSubTab = "dms";
     const r = await sbProxy("GET", `/rest/v1/dm_messages?thread_id=eq.${encodeURIComponent(dm.id)}&select=*&order=created_at.asc&limit=100`);
     state.dmMessages = r.ok && Array.isArray(r.data) ? r.data : [];
+    // Mark incoming unread messages as read (read receipts ✓✓)
+    const unreadIds = state.dmMessages.filter((m) => m.sender_id !== state.user.id && !m.read_at).map((m) => m.id);
+    if (unreadIds.length) {
+      sbProxy("PATCH", `/rest/v1/dm_messages?id=in.(${unreadIds.map(encodeURIComponent).join(",")})`, { read_at: new Date().toISOString() });
+    }
     renderCommunity($("content"));
   }
   async function openRoom(comm) {
@@ -1195,7 +1211,10 @@
         <div class="chips">
           <button class="chip ${state.commSubTab === "rooms" ? "active" : ""}" data-cst="rooms">Groups</button>
           <button class="chip ${state.commSubTab === "dms" ? "active" : ""}" data-cst="dms">DMs</button>
+          <button class="chip ${state.commSubTab === "feed" ? "active" : ""}" data-cst="feed">Feed</button>
+          <button class="chip ${state.commSubTab === "stories" ? "active" : ""}" data-cst="stories">Stories</button>
           <button class="chip ${state.commSubTab === "saved" ? "active" : ""}" data-cst="saved">Saved</button>
+          <button class="chip ${state.commSubTab === "starred" ? "active" : ""}" data-cst="starred">Starred</button>
           <button class="chip ${state.commSubTab === "leaderboard" ? "active" : ""}" data-cst="leaderboard">Ranks</button>
         </div>
         <div class="row-flex">
@@ -1219,6 +1238,22 @@
           <div class="card-head"><h2>Saved Messages (Personal Bookmarks)</h2></div>
           <div class="chat-messages">${state.savedMessages.map((m) => `<div class="bubble me">${esc(m.body || m.attachment_title)}</div>`).join("") || `<div class="muted">Bookmark important notes or reminders here.</div>`}</div>
           <form id="svForm" class="row-flex" style="margin-top:10px"><input id="svBody" class="input" style="flex:1" placeholder="Save a note to self…" required /><button class="btn btn-lime" type="submit">Save</button></form>`
+        : state.commSubTab === "starred" ? `
+          <div class="card-head"><h2>Starred Messages</h2><button class="btn btn-soft" id="stRef">↻</button></div>
+          <div class="list" style="overflow-y:auto">${(state.starredMessages || []).map((m) => `<div class="item-row"><div class="item-main"><div class="item-title">${esc(m.sender_name || "Message")}</div><div class="item-sub">${esc(m.body || "")}</div></div><button class="btn btn-danger" style="padding:4px 8px" data-unstar="${esc(m.id)}">✕</button></div>`).join("") || `<div class="muted">Star any chat message to pin it here.</div>`}</div>`
+        : state.commSubTab === "feed" ? `
+          <div class="card-head"><h2>Study Feed</h2><div class="row-flex"><button class="btn btn-lime" id="fdNewBtn">+ New Post</button><button class="btn btn-soft" id="fdRef">↻</button></div></div>
+          <div class="list" style="overflow-y:auto">${(state.studyPosts || []).map((p) => {
+            const likes = Array.isArray(p.likes_json) ? p.likes_json : [];
+            const liked = likes.includes(state.user.id);
+            return `<div class="card" style="padding:12px"><div class="row-flex" style="justify-content:space-between"><strong>@${esc(p.username || "student")}</strong><span class="pill pill-accent">${esc(p.subject_tag || "General")}</span></div>
+              <p style="margin:8px 0;font-size:13px">${esc(p.caption || "")}</p>
+              <div class="row-flex"><button class="btn ${liked ? "btn-lime" : "btn-soft"}" style="padding:4px 10px" data-like-post="${esc(p.id)}">♥ ${likes.length}</button>
+              ${p.user_id === state.user.id ? `<button class="btn btn-danger" style="padding:4px 8px" data-del-post="${esc(p.id)}">🗑</button>` : ""}</div></div>`;
+          }).join("") || `<div class="muted">No study posts yet — share a tip or note!</div>`}</div>`
+        : state.commSubTab === "stories" ? `
+          <div class="card-head"><h2>24h Study Stories</h2><div class="row-flex"><button class="btn btn-lime" id="styNewBtn">+ Post Story</button><button class="btn btn-soft" id="styRef">↻</button></div></div>
+          <div class="grid-2" style="overflow-y:auto">${(state.studyStories || []).map((s) => `<div class="card" style="padding:12px"><div class="eyebrow">@${esc(s.username || "student")}</div><p style="margin:6px 0;font-size:13.5px">${esc(s.caption || "")}</p><div class="muted" style="font-size:11px">Expires ${esc((s.expires_at || "").slice(11, 16) || "24h")}</div></div>`).join("") || `<div class="muted">No active stories yet.</div>`}</div>`
         : state.commSubTab === "leaderboard" ? `
           <div class="card-head"><h2>Classmate & University Leaderboard</h2></div>
           <div class="list" style="overflow-y:auto">${state.leaderboard.map((u, i) => `<div class="item-row">
@@ -1226,13 +1261,14 @@
             <div class="item-main"><div class="item-title">${esc(u.display_name)}</div><div class="item-sub">${esc(u.college || "")} · ${u.streak_days}d streak · SGPA ${u.sgpa}</div></div>
             <span class="pill pill-lime">${u.focus_week}m / wk</span></div>`).join("")}</div>`
         : state.commSubTab === "dms" && state.activeDm ? `
-          <div class="card-head"><h2>@${esc(state.activeDm.requester_id === state.user.id ? state.activeDm.recipient_username : state.activeDm.requester_username)}</h2><button class="btn btn-soft" id="dmRef">↻</button></div>
-          <div class="chat-messages">${(state.dmMessages || []).map((m) => `<div class="bubble ${m.sender_id === state.user.id ? "me" : ""}">${esc(m.body)}</div>`).join("") || `<div class="muted">Say hello!</div>`}</div>
+          <div class="card-head"><h2>@${esc(state.activeDm.requester_id === state.user.id ? state.activeDm.recipient_username : state.activeDm.requester_username)}</h2>
+            <div class="row-flex"><button class="btn btn-danger" style="padding:4px 8px" id="dmBlockBtn">Block</button><button class="btn btn-soft" id="dmRef">↻</button></div></div>
+          <div class="chat-messages">${(state.dmMessages || []).map((m) => `<div class="bubble ${m.sender_id === state.user.id ? "me" : ""}">${esc(m.body)}${m.sender_id === state.user.id ? `<div class="meta" style="text-align:right;margin-top:2px">${m.read_at ? "✓✓ Seen" : "✓ Sent"}</div>` : ""}</div>`).join("") || `<div class="muted">Say hello!</div>`}</div>
           ${state.activeDm.status === "accepted" ? `<form id="dmSendForm" class="row-flex" style="margin-top:10px"><input id="dmBody" class="input" style="flex:1" placeholder="Message privately…" required /><button class="btn btn-lime" type="submit">Send</button></form>` : `<div class="muted">Waiting for request acceptance…</div>`}`
         : state.activeComm ? `
-          <div class="card-head"><div><h2>${esc(state.activeComm.name)}</h2><div class="muted">Code: ${esc(state.activeComm.invite_code)} · Live sync</div></div>
-            <div class="row-flex"><button class="btn btn-soft" id="cmPollBtn">+ Poll</button><button class="btn btn-soft" id="cmRefresh">↻</button></div></div>
-          <div class="chat-messages">${state.messages.map((m) => {
+          <div class="card-head"><div><h2>${esc(state.activeComm.name)}</h2><div class="muted">Code: ${esc(state.activeComm.invite_code)}${state.activeComm.slow_mode_seconds ? ` · Slow ${state.activeComm.slow_mode_seconds}s` : ""} · Live sync</div></div>
+            <div class="row-flex"><input id="cmSearch" class="input" style="width:130px;padding:4px 8px" placeholder="Search chat…" value="${esc(state.chatSearch || "")}" /><button class="btn btn-soft" id="cmPollBtn">+ Poll</button><button class="btn btn-soft" id="cmRefresh">↻</button></div></div>
+          <div class="chat-messages">${state.messages.filter((m) => !state.chatSearch || `${m.sender_name} ${m.body}`.toLowerCase().includes(state.chatSearch.toLowerCase())).map((m) => {
             const mine = m.sender_id === state.user.id;
             const reacts = m.reactions || {};
             const rBadges = Object.entries(reacts).filter(([, arr]) => Array.isArray(arr) && arr.length).map(([em, arr]) => `${em} ${arr.length}`).join(" ");
@@ -1250,16 +1286,64 @@
                 ${rBadges ? `<span>${esc(rBadges)}</span>` : ""}
                 <button style="background:none;border:none;color:inherit;cursor:pointer" data-react="${esc(m.id)}|👍">👍</button>
                 <button style="background:none;border:none;color:inherit;cursor:pointer" data-react="${esc(m.id)}|🔥">🔥</button>
-                <button style="background:none;border:none;color:inherit;cursor:pointer" data-save-msg="${esc(m.id)}">★ Save</button>
+                <button style="background:none;border:none;color:inherit;cursor:pointer" data-star-msg="${esc(m.id)}">☆ Star</button>
+                <button style="background:none;border:none;color:inherit;cursor:pointer" data-save-msg="${esc(m.id)}">🔖 Save</button>
                 ${mine ? `<button style="background:none;border:none;color:inherit;cursor:pointer" data-del-msg="${esc(m.id)}">🗑</button>` : ""}
               </div></div>`;
           }).join("") || `<div class="muted">No messages yet. Say hello!</div>`}</div>
           <form id="cmSendForm" class="row-flex" style="margin-top:10px"><input id="cmBody" class="input" style="flex:1" placeholder="Write a message…" required /><button class="btn btn-lime" type="submit">Send</button></form>`
-        : `<div class="muted" style="margin:auto">Select a group/channel, open DMs, view Saved Messages, or check Ranks.</div>`}
+        : `<div class="muted" style="margin:auto">Select a group/channel, open DMs, browse Feed/Stories, or check Ranks.</div>`}
       </div>
     </div>`;
 
-    c.querySelectorAll("[data-cst]").forEach((b) => (b.onclick = () => { state.commSubTab = b.dataset.cst; if (state.commSubTab === "dms") loadDms(); renderCommunity(c); }));
+    c.querySelectorAll("[data-cst]").forEach((b) => (b.onclick = () => {
+      state.commSubTab = b.dataset.cst;
+      if (state.commSubTab === "dms") loadDms();
+      if (["feed", "stories", "starred"].includes(state.commSubTab)) loadSocialExtras();
+      renderCommunity(c);
+    }));
+    if ($("cmSearch")) $("cmSearch").oninput = (e) => { state.chatSearch = e.target.value; renderCommunity(c); };
+    if ($("stRef")) $("stRef").onclick = loadSocialExtras;
+    if ($("fdRef")) $("fdRef").onclick = loadSocialExtras;
+    if ($("styRef")) $("styRef").onclick = loadSocialExtras;
+    if ($("fdNewBtn")) $("fdNewBtn").onclick = () => {
+      openModal("New Study Post", `<form id="fpForm" class="form-stack"><input class="input" id="fpTag" placeholder="Subject tag (e.g. DSA)" value="General" /><textarea class="textarea" id="fpCap" placeholder="Share a study tip, question, or progress…" required></textarea><button class="btn btn-lime" type="submit">Publish Post</button></form>`);
+      $("fpForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const r = await sbProxy("POST", "/rest/v1/study_posts", { user_id: state.user.id, username: state.profile.username || state.profile.full_name || "student", subject_tag: $("fpTag").value.trim() || "General", caption: $("fpCap").value.trim() });
+        closeModal(); toast(r.ok ? "Posted to feed!" : (r.message || "Failed")); loadSocialExtras();
+      };
+    };
+    if ($("styNewBtn")) $("styNewBtn").onclick = () => {
+      openModal("Post 24h Study Story", `<form id="stForm" class="form-stack"><textarea class="textarea" id="stCap" placeholder="What are you studying right now?" required></textarea><button class="btn btn-lime" type="submit">Share Story</button></form>`);
+      $("stForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const exp = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+        const r = await sbProxy("POST", "/rest/v1/study_stories", { user_id: state.user.id, username: state.profile.username || state.profile.full_name || "student", caption: $("stCap").value.trim(), expires_at: exp });
+        closeModal(); toast(r.ok ? "Story posted!" : (r.message || "Failed")); loadSocialExtras();
+      };
+    };
+    c.querySelectorAll("[data-like-post]").forEach((b) => (b.onclick = async () => {
+      const post = (state.studyPosts || []).find((x) => x.id === b.dataset.likePost); if (!post) return;
+      const likes = new Set(Array.isArray(post.likes_json) ? post.likes_json : []);
+      likes.has(state.user.id) ? likes.delete(state.user.id) : likes.add(state.user.id);
+      await sbProxy("PATCH", `/rest/v1/study_posts?id=eq.${encodeURIComponent(post.id)}`, { likes_json: [...likes] });
+      loadSocialExtras();
+    }));
+    c.querySelectorAll("[data-del-post]").forEach((b) => (b.onclick = async () => {
+      await sbProxy("DELETE", `/rest/v1/study_posts?id=eq.${encodeURIComponent(b.dataset.delPost)}`);
+      loadSocialExtras();
+    }));
+    c.querySelectorAll("[data-unstar]").forEach((b) => (b.onclick = async () => {
+      await sbProxy("DELETE", `/rest/v1/starred_messages?id=eq.${encodeURIComponent(b.dataset.unstar)}`);
+      loadSocialExtras();
+    }));
+    if ($("dmBlockBtn")) $("dmBlockBtn").onclick = async () => {
+      const peerId = state.activeDm.requester_id === state.user.id ? state.activeDm.recipient_id : state.activeDm.requester_id;
+      if (!confirm("Block this user from sending DM requests?")) return;
+      const r = await sbProxy("POST", "/rest/v1/user_blocks", { blocker_id: state.user.id, blocked_id: peerId });
+      toast(r.ok ? "User blocked." : (r.message || "Could not block"));
+    };
     if ($("dmSearchBtn")) $("dmSearchBtn").onclick = () => {
       openModal("Find Student by @username", `<form id="dsForm" class="form-stack"><div class="row-flex"><input class="input" id="dsQ" placeholder="@username" style="flex:1" required /><button class="btn btn-accent" type="submit">Search</button></div></form><div id="dsRes" class="list" style="margin-top:10px"></div>`);
       $("dsForm").onsubmit = async (e) => {
@@ -1327,6 +1411,11 @@
       reacts[em] = [...s];
       await sbProxy("PATCH", `/rest/v1/community_messages?id=eq.${encodeURIComponent(mid)}`, { reactions: reacts });
       openRoom(state.activeComm);
+    }));
+    c.querySelectorAll("[data-star-msg]").forEach((b) => (b.onclick = async () => {
+      const msg = state.messages.find((x) => x.id === b.dataset.starMsg); if (!msg) return;
+      const r = await sbProxy("POST", "/rest/v1/starred_messages", { user_id: state.user.id, source_type: "community", source_id: msg.id, sender_name: msg.sender_name || "Student", body: msg.body || "" });
+      toast(r.ok ? "Starred!" : (r.message || "Could not star")); loadSocialExtras();
     }));
     c.querySelectorAll("[data-save-msg]").forEach((b) => (b.onclick = async () => {
       const msg = state.messages.find((x) => x.id === b.dataset.saveMsg); if (!msg) return;
@@ -1417,9 +1506,12 @@
     };
     c.querySelectorAll("[data-cp-join]").forEach((b) => (b.onclick = async () => {
       const item = state.campusClubs.find((x) => x.id === b.dataset.cpJoin); if (!item) return;
-      const mems = new Set(Array.isArray(item.members_json) ? item.members_json : []);
-      mems.has(state.user.id) ? mems.delete(state.user.id) : mems.add(state.user.id);
-      const r = await sbProxy("PATCH", `/rest/v1/campus_clubs_events?id=eq.${encodeURIComponent(item.id)}`, { members_json: [...mems] });
+      let r = await sbProxy("POST", "/rest/v1/rpc/toggle_campus_club_membership", { p_club_id: item.id });
+      if (!r.ok) {
+        const mems = new Set(Array.isArray(item.members_json) ? item.members_json : []);
+        mems.has(state.user.id) ? mems.delete(state.user.id) : mems.add(state.user.id);
+        r = await sbProxy("PATCH", `/rest/v1/campus_clubs_events?id=eq.${encodeURIComponent(item.id)}`, { members_json: [...mems] });
+      }
       if (r.ok) loadCampus(); else toast(r.message || "Failed");
     }));
   }

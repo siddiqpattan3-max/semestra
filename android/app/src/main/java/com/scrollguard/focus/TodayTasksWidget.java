@@ -25,6 +25,7 @@ import java.util.Locale;
 /** Launcher-only widget for unfinished study work due today or earlier. */
 public final class TodayTasksWidget extends AppWidgetProvider {
     private static final String ACTION_REFRESH = "com.scrollguard.focus.TASK_WIDGET_NEXT_DAY";
+    private static final String ACTION_MARK_DONE = "com.scrollguard.focus.TASK_WIDGET_MARK_DONE";
     private static final int[] ROW_IDS = {
             R.id.task_widget_row_1, R.id.task_widget_row_2, R.id.task_widget_row_3,
             R.id.task_widget_row_4, R.id.task_widget_row_5, R.id.task_widget_row_6
@@ -59,6 +60,19 @@ public final class TodayTasksWidget extends AppWidgetProvider {
     @Override public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         String action = intent.getAction();
+        if (ACTION_MARK_DONE.equals(action)) {
+            String tid = intent.getStringExtra("task_id");
+            if (tid != null && !tid.isEmpty()) {
+                for (JSONObject t : WorkspaceData.sortedTasks(context, false)) {
+                    if (tid.equals(t.optString("id"))) {
+                        WorkspaceData.complete(context, t);
+                        break;
+                    }
+                }
+            }
+            updateAll(context);
+            return;
+        }
         if (ACTION_REFRESH.equals(action) || Intent.ACTION_DATE_CHANGED.equals(action)
                 || Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
                 || Intent.ACTION_BOOT_COMPLETED.equals(action)
@@ -72,15 +86,23 @@ public final class TodayTasksWidget extends AppWidgetProvider {
         views.setTextViewText(R.id.task_widget_date,
                 "Today · " + today.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault())));
 
-        int dueToday = 0, overdue = 0;
+        int dueToday = 0, overdue = 0, personalCount = 0;
+        LocalTime nowTime = LocalTime.now();
         for (JSONObject task : tasks) {
+            if ("Personal".equalsIgnoreCase(task.optString("kind"))) personalCount++;
+            String ds = task.optString("due", "").trim();
+            if (ds.isEmpty()) continue;
             try {
-                LocalDate due = LocalDate.parse(task.optString("due"));
-                if (due.isBefore(today)) overdue++; else dueToday++;
+                LocalDate due = LocalDate.parse(ds);
+                String dtStr = task.optString("dueTime", "").trim();
+                boolean timeUp = due.equals(today) && dtStr.length() >= 5 && dtStr.charAt(2) == ':'
+                        && !nowTime.isBefore(LocalTime.parse(dtStr.substring(0, 5)));
+                if (due.isBefore(today) || timeUp) overdue++; else dueToday++;
             } catch (RuntimeException ignored) { }
         }
-        String summary = dueToday + (dueToday == 1 ? " due today" : " due today");
+        String summary = dueToday + " due today";
         if (overdue > 0) summary += " · " + overdue + " overdue";
+        if (personalCount > 0) summary += " · " + personalCount + " personal";
         views.setTextViewText(R.id.task_widget_summary, summary);
 
         Bundle options = manager.getAppWidgetOptions(id);
@@ -95,7 +117,6 @@ public final class TodayTasksWidget extends AppWidgetProvider {
                     String ds = task.optString("due", "").trim();
                     if (!ds.isEmpty()) due = LocalDate.parse(ds);
                 } catch (RuntimeException ignored) { }
-                LocalTime nowTime = LocalTime.now();
                 String dueTime = task.optString("dueTime", "").trim();
                 boolean timeUp = false;
                 if (due != null && due.equals(today) && dueTime.length() >= 5 && dueTime.charAt(2) == ':') {
@@ -104,9 +125,15 @@ public final class TodayTasksWidget extends AppWidgetProvider {
                 boolean late = (due != null && due.isBefore(today)) || timeUp;
                 String kind = task.optString("kind", "Task").toUpperCase(Locale.getDefault());
                 String prefix = timeUp ? "TIME UP" : (late ? "OVERDUE" : (due == null ? ("PERSONAL".equals(kind) ? "PERSONAL" : "NO LIMIT") : kind));
-                views.setTextViewText(ROW_IDS[i], prefix + "  ·  " + task.optString("title", "Study task"));
+                views.setTextViewText(ROW_IDS[i], "○ " + prefix + " · " + task.optString("title", "Study task"));
                 views.setTextColor(ROW_IDS[i], late ? Color.rgb(255, 107, 107)
                         : "High".equals(task.optString("priority")) ? Color.rgb(198, 237, 138) : Color.WHITE);
+                Intent doneIntent = new Intent(context, TodayTasksWidget.class)
+                        .setAction(ACTION_MARK_DONE)
+                        .putExtra("task_id", task.optString("id"));
+                PendingIntent donePi = PendingIntent.getBroadcast(context, 100 + i, doneIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                views.setOnClickPendingIntent(ROW_IDS[i], donePi);
                 views.setViewVisibility(ROW_IDS[i], View.VISIBLE);
             } else views.setViewVisibility(ROW_IDS[i], View.GONE);
         }
@@ -128,6 +155,13 @@ public final class TodayTasksWidget extends AppWidgetProvider {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent click = PendingIntent.getActivity(context, 2, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent addIntent = new Intent(context, MainActivity.class)
+                .putExtra("open_planner", true)
+                .putExtra("quick_add_task", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent addPi = PendingIntent.getActivity(context, 3, addIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        views.setOnClickPendingIntent(R.id.task_widget_add_btn, addPi);
         views.setOnClickPendingIntent(R.id.task_widget_root, click);
         manager.updateAppWidget(id, views);
     }

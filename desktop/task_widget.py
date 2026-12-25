@@ -109,8 +109,24 @@ def _sync_via_server_or_disk(ws: dict[str, Any]) -> None:
             used_server = False
 
     if not used_server:
-        ws["_local_dirty"] = True
-        _write_json(WORKSPACE_FILE, ws)
+        lock_path = WORKSPACE_FILE.with_suffix(".lock")
+        fd = None
+        for _ in range(10):
+            try:
+                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                break
+            except FileExistsError:
+                time.sleep(0.08)
+        try:
+            ws["_local_dirty"] = True
+            _write_json(WORKSPACE_FILE, ws)
+        finally:
+            if fd is not None:
+                os.close(fd)
+                try:
+                    lock_path.unlink()
+                except OSError:
+                    pass
 
     # ALWAYS refresh wallpaper immediately so the desktop reflects changes RIGHT AWAY!
     cfg = _read_json(CONFIG_FILE, {})
@@ -247,20 +263,38 @@ class SemestraTaskWidget:
         # Divider
         tk.Frame(self.shell, bg=BORDER, height=1).pack(fill="x", pady=(8, 6))
 
-        # Bottom action button: open full Task Planner in Semestra Desktop
+        # Bottom action bar: Undo last done + open full Task Planner
+        bot_bar = tk.Frame(self.shell, bg=BG)
+        bot_bar.pack(side="bottom", fill="x", pady=(6, 0))
+        self.undo_btn = tk.Button(
+            bot_bar, text="↶ Undo", bg=CARD, fg=MUTED, relief="flat",
+            font=("Segoe UI", 8, "bold"), cursor="hand2", padx=8, pady=6,
+            activebackground=CARD_ALT, activeforeground=INK,
+            command=self._undo_last_done,
+        )
+        self.undo_btn.pack(side="right", padx=(6, 0))
         manage_btn = tk.Button(
-            self.shell, text="Manage All Tasks in App ↗", bg=CARD_ALT, fg=LIME,
+            bot_bar, text="Manage All Tasks in App ↗", bg=CARD_ALT, fg=LIME,
             relief="flat", font=("Segoe UI", 8, "bold"), cursor="hand2", pady=6,
             activebackground=ACCENT, activeforeground="#ffffff",
             command=self._open_planner_in_app,
         )
-        manage_btn.pack(side="bottom", fill="x", pady=(6, 0))
+        manage_btn.pack(side="left", fill="x", expand=True)
 
-        # Task list container
+        # Scrollable task list container (shows ALL open tasks, not capped at 6)
         self.list_lbl = tk.Label(self.shell, text="TODAY & UPCOMING", bg=BG, fg=LIME, font=("Segoe UI", 8, "bold"))
         self.list_lbl.pack(anchor="w", pady=(0, 4))
-        self.list_frame = tk.Frame(self.shell, bg=BG)
-        self.list_frame.pack(fill="both", expand=True)
+        list_outer = tk.Frame(self.shell, bg=BG)
+        list_outer.pack(fill="both", expand=True)
+        self.list_canvas = tk.Canvas(list_outer, bg=BG, highlightthickness=0, bd=0)
+        self.list_canvas.pack(side="left", fill="both", expand=True)
+        self.list_frame = tk.Frame(self.list_canvas, bg=BG)
+        self._canvas_win = self.list_canvas.create_window((0, 0), window=self.list_frame, anchor="nw")
+        self.list_frame.bind("<Configure>", lambda e: self.list_canvas.configure(scrollregion=self.list_canvas.bbox("all")))
+        self.list_canvas.bind("<Configure>", lambda e: self.list_canvas.itemconfigure(self._canvas_win, width=e.width))
+        self.list_canvas.bind("<Enter>", lambda e: self.list_canvas.bind_all("<MouseWheel>", self._on_mousewheel))
+        self.list_canvas.bind("<Leave>", lambda e: self.list_canvas.unbind_all("<MouseWheel>"))
+        self._last_done_id = ""
 
         self.refresh_tasks()
         self._last_wp_date = dt.date.today()
@@ -405,6 +439,9 @@ class SemestraTaskWidget:
         self._set_status("Added · updating wallpaper…", LIME)
         self._commit_async(ws, f"Added '{title[:20]}' · Wallpaper updated ✓")
 
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        self.list_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
     def _toggle_done(self, task_id: str) -> None:
         ws = _read_json(WORKSPACE_FILE, {})
         tasks = []
@@ -413,10 +450,30 @@ class SemestraTaskWidget:
                 t = dict(t)
                 t["done"] = True
                 t["doneAt"] = int(dt.datetime.now().timestamp() * 1000)
+                self._last_done_id = task_id
+                self.undo_btn.configure(fg=LIME)
             tasks.append(t)
         ws["tasks_json"] = tasks
         self._set_status("Completing · updating wallpaper…", LIME)
-        self._commit_async(ws, "Marked done · Wallpaper updated ✓")
+        self._commit_async(ws, "Marked done · Click ↶ Undo to restore")
+
+    def _undo_last_done(self) -> None:
+        tid = getattr(self, "_last_done_id", "")
+        if not tid:
+            return
+        ws = _read_json(WORKSPACE_FILE, {})
+        tasks = []
+        for t in (ws.get("tasks_json") or []):
+            if isinstance(t, dict) and t.get("id") == tid:
+                t = dict(t)
+                t["done"] = False
+                t["doneAt"] = 0
+            tasks.append(t)
+        ws["tasks_json"] = tasks
+        self._last_done_id = ""
+        self.undo_btn.configure(fg=MUTED)
+        self._set_status("Restored task · updating wallpaper…", LIME)
+        self._commit_async(ws, "Restored task ✓")
 
     def _delete_task(self, task_id: str) -> None:
         ws = _read_json(WORKSPACE_FILE, {})
@@ -424,6 +481,10 @@ class SemestraTaskWidget:
             t for t in (ws.get("tasks_json") or [])
             if not (isinstance(t, dict) and str(t.get("id") or "") == task_id)
         ]
+        pp = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
+        dead = list(dict.fromkeys([*(pp.get("deleted_ids") or []), task_id]))[-400:]
+        pp["deleted_ids"] = dead
+        ws["profile_prefs_json"] = pp
         self._set_status("Deleting · updating wallpaper…", CORAL)
         self._commit_async(ws, "Deleted task · Wallpaper updated ✓")
 
@@ -545,7 +606,7 @@ class SemestraTaskWidget:
                      bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="center").pack(pady=36)
             return
 
-        for t in open_tasks[:6]:
+        for t in open_tasks:
             is_late, late_tag = _is_task_overdue(t, now)
             row_bg = RED_BG if is_late else CARD
             row = tk.Frame(self.list_frame, bg=row_bg, padx=8, pady=6,

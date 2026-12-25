@@ -382,7 +382,9 @@ final class WorkspaceScreens {
         action(f, "Focus on this task", () -> { dialog.dismiss(); a.selectFocusTask(task); });
         if ("Exam".equals(task.optString("kind"))) action(f, "Plan chapters before this exam", () -> planExam(task, onChanged));
         action(f, "Delete task", () -> new AlertDialog.Builder(a).setTitle("Delete this task?").setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, w) -> {
-            JSONArray all = WorkspaceData.tasks(a); for (int i = all.length() - 1; i >= 0; i--) if (all.optJSONObject(i) != null && all.optJSONObject(i).optString("id").equals(task.optString("id"))) all.remove(i);
+            String delId = task.optString("id");
+            JSONArray all = WorkspaceData.tasks(a); for (int i = all.length() - 1; i >= 0; i--) if (all.optJSONObject(i) != null && all.optJSONObject(i).optString("id").equals(delId)) all.remove(i);
+            SupabaseClient.recordDeletedId(a, delId);
             EngineeringPlanner.saveReminders(a, all); dialog.dismiss();
             if (onChanged != null) onChanged.run();
         }).show());

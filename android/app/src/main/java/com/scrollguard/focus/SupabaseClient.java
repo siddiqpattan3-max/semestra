@@ -530,7 +530,11 @@ final class SupabaseClient {
                     .put("longestStreakDays", FocusEngine.longestStreakDays(context))
                     .put("completedSessions", FocusEngine.completedSessions(context))
                     .put("dailyGoal", Prefs.get(context).getInt("daily_focus_goal", 180))
-                    .put("history", FocusEngine.history(context));
+                    .put("history", FocusEngine.history(context))
+                    .put("parkingLot", FocusEngine.parkingLot(context));
+            JSONArray deletedArr;
+            try { deletedArr = new JSONArray(Prefs.get(context).getString("sync_deleted_ids_v1", "[]")); }
+            catch (Exception ignored) { deletedArr = new JSONArray(); }
             JSONObject profilePrefs = new JSONObject()
                     .put("college", StudyCatalog.institutionName(context))
                     .put("stream", Prefs.get(context).getString("study_stream", ""))
@@ -542,7 +546,8 @@ final class SupabaseClient {
                     .put("sleep_active_start_ms", SleepTracker.activeStartMs(context))
                     .put("sleep_sessions", SleepTracker.allSessions(context))
                     .put("routine_notes", SleepTracker.allNotes(context))
-                    .put("alarm_history", AlarmHistory.recent(context, 40));
+                    .put("alarm_history", AlarmHistory.recent(context, 40))
+                    .put("deleted_ids", deletedArr);
 
             out.put("user_id", userId(context))
                     .put("tasks_json", WorkspaceData.tasks(context))
@@ -583,6 +588,55 @@ final class SupabaseClient {
         });
     }
 
+    private static java.util.Set<String> mergeDeletedIds(Context app, JSONArray cloudDeleted) {
+        java.util.LinkedHashSet<String> dead = new java.util.LinkedHashSet<>();
+        try {
+            JSONArray local = new JSONArray(Prefs.get(app).getString("sync_deleted_ids_v1", "[]"));
+            for (int i = 0; i < local.length(); i++) { String id = local.optString(i, ""); if (!id.isEmpty()) dead.add(id); }
+        } catch (Exception ignored) { }
+        if (cloudDeleted != null) {
+            for (int i = 0; i < cloudDeleted.length(); i++) { String id = cloudDeleted.optString(i, ""); if (!id.isEmpty()) dead.add(id); }
+        }
+        java.util.List<String> list = new java.util.ArrayList<>(dead);
+        if (list.size() > 400) list = list.subList(list.size() - 400, list.size());
+        JSONArray out = new JSONArray();
+        for (String s : list) out.put(s);
+        Prefs.get(app).edit().putString("sync_deleted_ids_v1", out.toString()).apply();
+        return new java.util.LinkedHashSet<>(list);
+    }
+
+    private static JSONArray mergeArraysById(JSONArray local, JSONArray cloud, java.util.Set<String> dead) {
+        java.util.LinkedHashMap<String, JSONObject> map = new java.util.LinkedHashMap<>();
+        JSONArray noId = new JSONArray();
+        if (cloud != null) {
+            for (int i = 0; i < cloud.length(); i++) {
+                JSONObject o = cloud.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                if (!id.isEmpty()) { if (!dead.contains(id)) map.put(id, o); }
+                else noId.put(o);
+            }
+        }
+        if (local != null) {
+            for (int i = 0; i < local.length(); i++) {
+                JSONObject o = local.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                if (!id.isEmpty()) { if (!dead.contains(id)) map.put(id, o); }
+            }
+        }
+        JSONArray out = new JSONArray();
+        for (JSONObject o : map.values()) out.put(o);
+        for (int i = 0; i < noId.length(); i++) out.put(noId.opt(i));
+        return out;
+    }
+
+    static void recordDeletedId(Context context, String id) {
+        if (context == null || id == null || id.trim().isEmpty()) return;
+        JSONArray arr = new JSONArray().put(id.trim());
+        mergeDeletedIds(context.getApplicationContext(), arr);
+    }
+
     static void pullWorkspaceSnapshot(Context context, Callback cb) {
         Context app = context.getApplicationContext();
         IO.execute(() -> {
@@ -604,27 +658,31 @@ final class SupabaseClient {
                 JSONObject snap = rows.getJSONObject(0);
                 isRestoringFromCloud = true;
                 try {
+                    JSONObject pPrefs = snap.optJSONObject("profile_prefs_json");
+                    java.util.Set<String> deadIds = mergeDeletedIds(app, pPrefs == null ? null : pPrefs.optJSONArray("deleted_ids"));
                     SharedPreferences.Editor ed = Prefs.get(app).edit();
                     if (snap.optJSONArray("tasks_json") != null) {
-                        EngineeringPlanner.saveReminders(app, snap.optJSONArray("tasks_json"));
+                        EngineeringPlanner.saveReminders(app, mergeArraysById(WorkspaceData.tasks(app), snap.optJSONArray("tasks_json"), deadIds));
                     }
                     if (snap.optJSONArray("cards_json") != null) {
-                        WorkspaceData.save(app, "cards", snap.optJSONArray("cards_json"));
+                        WorkspaceData.save(app, "cards", mergeArraysById(WorkspaceData.read(app, "cards"), snap.optJSONArray("cards_json"), deadIds));
                     }
                     if (snap.optJSONArray("alarms_json") != null) {
-                        ed.putString(StudyAlarms.KEY, snap.optJSONArray("alarms_json").toString());
+                        JSONArray localAl = new JSONArray();
+                        try { localAl = new JSONArray(Prefs.get(app).getString(StudyAlarms.KEY, "[]")); } catch (Exception ignored) { }
+                        ed.putString(StudyAlarms.KEY, mergeArraysById(localAl, snap.optJSONArray("alarms_json"), deadIds).toString());
                     }
                     if (snap.optJSONArray("habits_json") != null) {
-                        ed.putString("discipline_habits_v1", snap.optJSONArray("habits_json").toString());
+                        ed.putString("discipline_habits_v1", mergeArraysById(DisciplineHabits.all(app), snap.optJSONArray("habits_json"), deadIds).toString());
                     }
                     if (snap.optJSONArray("schedules_json") != null) {
-                        StudySchedules.save(app, snap.optJSONArray("schedules_json"));
+                        StudySchedules.save(app, mergeArraysById(StudySchedules.all(app), snap.optJSONArray("schedules_json"), deadIds));
                     }
                     if (snap.optJSONArray("holidays_json") != null) {
                         WorkspaceData.save(app, "holidays", snap.optJSONArray("holidays_json"));
                     }
                     if (snap.optJSONArray("gpa_subjects_json") != null) {
-                        ed.putString("gpa_subjects_v1_" + StudyCatalog.selectionKey(app), snap.optJSONArray("gpa_subjects_json").toString());
+                        ed.putString("gpa_subjects_v1_" + StudyCatalog.selectionKey(app), mergeArraysById(GpaCalculator.subjects(app), snap.optJSONArray("gpa_subjects_json"), deadIds).toString());
                     }
                     if (snap.optJSONObject("gpa_prior_json") != null && snap.optJSONObject("gpa_prior_json").length() > 0) {
                         ed.putString("gpa_prior_v1_" + StudyCatalog.selectionKey(app), snap.optJSONObject("gpa_prior_json").toString());
@@ -636,15 +694,14 @@ final class SupabaseClient {
                         ed.putString("official_results_snap_" + StudyCatalog.selectionKey(app), snap.optJSONObject("results_json").toString());
                     }
                     JSONObject fStats = snap.optJSONObject("focus_stats_json");
-                    if (fStats != null && fStats.optInt("dailyGoal", 0) > 0) {
-                        ed.putInt("daily_focus_goal", fStats.optInt("dailyGoal", 180));
+                    if (fStats != null) {
+                        FocusEngine.restoreCloudStats(app, fStats);
                     }
-                    JSONObject pPrefs = snap.optJSONObject("profile_prefs_json");
                     if (pPrefs != null) {
                         if (!pPrefs.optString("section").isEmpty()) ed.putString(KEY_USER_SECTION, pPrefs.optString("section"));
                         if (!pPrefs.optString("phone").isEmpty()) ed.putString(KEY_USER_PHONE, pPrefs.optString("phone"));
                         if (pPrefs.optJSONArray("timetable") != null) {
-                            EngineeringPlanner.saveTimetable(app, pPrefs.optJSONArray("timetable"));
+                            EngineeringPlanner.saveTimetable(app, mergeArraysById(EngineeringPlanner.timetable(app), pPrefs.optJSONArray("timetable"), deadIds));
                         }
                         if (pPrefs.has("sleep_active_start_ms") || pPrefs.optJSONArray("sleep_sessions") != null
                                 || pPrefs.optJSONObject("routine_notes") != null) {
@@ -721,6 +778,40 @@ final class SupabaseClient {
             String token = ensureFreshToken(app);
             if (token.isEmpty()) return;
             try {
+                // Conflict check: if cloud has a newer timestamp, pull & merge first so we never wipe PC edits.
+                String uid = URLEncoder.encode(userId(app), "UTF-8");
+                HttpResult head = request(app, "GET",
+                        "/rest/v1/workspace_snapshots?user_id=eq." + uid + "&select=updated_at", token, null, null, null);
+                if (head.code >= 200 && head.code < 300) {
+                    JSONArray hArr = new JSONArray(head.body.isEmpty() ? "[]" : head.body);
+                    if (hArr.length() > 0) {
+                        String cloudTs = hArr.getJSONObject(0).optString("updated_at", "");
+                        String localTs = Prefs.get(app).getString(KEY_CLOUD_UPDATED_AT, "");
+                        if (!cloudTs.isEmpty() && !localTs.isEmpty() && !cloudTs.equals(localTs)) {
+                            HttpResult full = request(app, "GET",
+                                    "/rest/v1/workspace_snapshots?user_id=eq." + uid + "&select=*", token, null, null, null);
+                            if (full.code >= 200 && full.code < 300) {
+                                JSONArray fRows = new JSONArray(full.body.isEmpty() ? "[]" : full.body);
+                                if (fRows.length() > 0) {
+                                    JSONObject cSnap = fRows.getJSONObject(0);
+                                    JSONObject cPrefs = cSnap.optJSONObject("profile_prefs_json");
+                                    java.util.Set<String> dead = mergeDeletedIds(app, cPrefs == null ? null : cPrefs.optJSONArray("deleted_ids"));
+                                    isRestoringFromCloud = true;
+                                    try {
+                                        if (cSnap.optJSONArray("tasks_json") != null)
+                                            EngineeringPlanner.saveReminders(app, mergeArraysById(WorkspaceData.tasks(app), cSnap.optJSONArray("tasks_json"), dead));
+                                        if (cSnap.optJSONArray("cards_json") != null)
+                                            WorkspaceData.save(app, "cards", mergeArraysById(WorkspaceData.read(app, "cards"), cSnap.optJSONArray("cards_json"), dead));
+                                        if (cSnap.optJSONObject("focus_stats_json") != null)
+                                            FocusEngine.restoreCloudStats(app, cSnap.optJSONObject("focus_stats_json"));
+                                    } finally {
+                                        isRestoringFromCloud = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 JSONObject snap = buildSnapshotPayload(app);
                 HttpResult res = request(app, "POST", "/rest/v1/workspace_snapshots?on_conflict=user_id", token,
                         snap.toString().getBytes(StandardCharsets.UTF_8), "application/json",

@@ -195,7 +195,11 @@ public final class MainActivity extends Activity {
         else if (getIntent().getBooleanExtra("open_attendance_details", false)
                 || getIntent().getBooleanExtra("open_attendance", false)) openWorkspace("Attendance");
         else if (getIntent().getBooleanExtra("open_results", false) && ResultsPortal.isEnabled(this)) openWorkspace("Results");
-        else if (getIntent().getBooleanExtra("open_planner", false)) openWorkspace("Planner");
+        else if (getIntent().getBooleanExtra("open_planner", false)) {
+            openWorkspace("Planner");
+            if (getIntent().getBooleanExtra("quick_add_task", false))
+                handler.post(() -> new WorkspaceScreens(this).editTask(null, null, () -> openWorkspace("Planner")));
+        }
         else if (getIntent().getBooleanExtra("engineering_today", false)) showSlides(PAGE_STUDY);
         else if (getIntent().getBooleanExtra("open_focus", false)) showSlides(PAGE_TODAY);
         else showSlides(PAGE_STUDY);
@@ -213,7 +217,11 @@ public final class MainActivity extends Activity {
         else if ((intent.getBooleanExtra("open_attendance_details", false)
                 || intent.getBooleanExtra("open_attendance", false)) && "idle".equals(FocusEngine.mode(this))) openWorkspace("Attendance");
         else if (intent.getBooleanExtra("open_results", false) && ResultsPortal.isEnabled(this) && "idle".equals(FocusEngine.mode(this))) openWorkspace("Results");
-        else if (intent.getBooleanExtra("open_planner", false) && "idle".equals(FocusEngine.mode(this))) openWorkspace("Planner");
+        else if (intent.getBooleanExtra("open_planner", false) && "idle".equals(FocusEngine.mode(this))) {
+            openWorkspace("Planner");
+            if (intent.getBooleanExtra("quick_add_task", false))
+                handler.post(() -> new WorkspaceScreens(this).editTask(null, null, () -> openWorkspace("Planner")));
+        }
         else if (intent.getBooleanExtra("open_focus", false) && "idle".equals(FocusEngine.mode(this))) showSlides(PAGE_TODAY);
         maybeOpenCollegeSetup(intent);
     }

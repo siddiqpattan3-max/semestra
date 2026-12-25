@@ -311,18 +311,31 @@ def apply_wallpaper_if_enabled(force: bool = False, apply_now: bool = True) -> d
     return res
 
 
-def _merge_by_id(local_list: list[Any], cloud_list: list[Any]) -> list[Any]:
+def _merge_by_id(local_list: list[Any], cloud_list: list[Any], tombstones: set[str] | None = None) -> list[Any]:
     out: dict[str, Any] = {}
     no_id: list[Any] = []
+    dead = tombstones or set()
     for item in cloud_list or []:
         if isinstance(item, dict) and item.get("id"):
-            out[str(item["id"])] = item
+            iid = str(item["id"])
+            if iid not in dead:
+                out[iid] = item
         else:
             no_id.append(item)
     for item in local_list or []:
         if isinstance(item, dict) and item.get("id"):
-            out[str(item["id"])] = item
+            iid = str(item["id"])
+            if iid not in dead:
+                out[iid] = item
     return list(out.values()) + no_id
+
+
+def _merge_tombstones(local_pp: dict[str, Any], cloud_pp: dict[str, Any]) -> list[str]:
+    merged = list(dict.fromkeys([
+        *(str(x) for x in (cloud_pp.get("deleted_ids") or []) if x),
+        *(str(x) for x in (local_pp.get("deleted_ids") or []) if x),
+    ]))
+    return merged[-400:]
 
 
 def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
@@ -346,12 +359,20 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
     snap = rows[0]
     with STATE_LOCK:
         ws = load_workspace()
+        cp_all = snap.get("profile_prefs_json") if isinstance(snap.get("profile_prefs_json"), dict) else {}
+        lp_all = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
+        merged_dead = _merge_tombstones(lp_all, cp_all)
+        dead_set = set(merged_dead)
         for key in (
             "tasks_json", "cards_json", "alarms_json", "habits_json",
             "gpa_subjects_json", "schedules_json",
         ):
             if isinstance(snap.get(key), list):
-                ws[key] = _merge_by_id(ws.get(key) or [], snap[key]) if merge_local else snap[key]
+                ws[key] = _merge_by_id(ws.get(key) or [], snap[key], dead_set) if merge_local else [
+                    x for x in snap[key] if not (isinstance(x, dict) and str(x.get("id") or "") in dead_set)
+                ]
+        lp_all["deleted_ids"] = merged_dead
+        ws["profile_prefs_json"] = lp_all
         for key in ("gpa_prior_json", "attendance_json", "results_json", "holidays_json"):
             if snap.get(key) is not None and not merge_local:
                 ws[key] = snap[key]
@@ -366,10 +387,17 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
                 lf["weeklyMinutes"] = max(int(lf.get("weeklyMinutes") or 0), int(cf.get("weeklyMinutes") or 0))
                 lf["totalMinutes"] = max(int(lf.get("totalMinutes") or 0), int(cf.get("totalMinutes") or 0))
                 lf["streakDays"] = max(int(lf.get("streakDays") or 0), int(cf.get("streakDays") or 0))
+                lf["completedSessions"] = max(int(lf.get("completedSessions") or 0), int(cf.get("completedSessions") or 0))
                 if isinstance(cf.get("history"), dict):
                     merged_h = dict(cf["history"])
-                    merged_h.update(lf.get("history") or {})
+                    for hk, hv in (lf.get("history") or {}).items():
+                        try:
+                            merged_h[hk] = max(int(merged_h.get(hk) or 0), int(hv or 0))
+                        except Exception:
+                            merged_h[hk] = hv
                     lf["history"] = merged_h
+                if isinstance(cf.get("parkingLot"), list):
+                    lf["parkingLot"] = list(dict.fromkeys([*(lf.get("parkingLot") or []), *cf["parkingLot"]]))[-50:]
             else:
                 ws["focus_stats_json"].update(snap["focus_stats_json"])
         if isinstance(snap.get("profile_prefs_json"), dict):
@@ -377,13 +405,15 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
                 cp = snap["profile_prefs_json"]
                 lp = ws["profile_prefs_json"]
                 if isinstance(cp.get("timetable"), list):
-                    lp["timetable"] = _merge_by_id(lp.get("timetable") or [], cp["timetable"])
+                    lp["timetable"] = _merge_by_id(lp.get("timetable") or [], cp["timetable"], dead_set)
                 if isinstance(cp.get("sleep_sessions"), list) and not lp.get("sleep_sessions"):
                     lp["sleep_sessions"] = cp["sleep_sessions"]
                 if isinstance(cp.get("alarm_history"), list):
                     lp["alarm_history"] = cp["alarm_history"]
+                lp["deleted_ids"] = merged_dead
             else:
                 ws["profile_prefs_json"].update(snap["profile_prefs_json"])
+                ws["profile_prefs_json"]["deleted_ids"] = merged_dead
         ws["_cloud_updated_at"] = snap.get("updated_at") or ""
         ws["_last_sync_at"] = dt.datetime.now().isoformat()
         ws["_local_dirty"] = bool(merge_local)
@@ -584,12 +614,31 @@ def local_ai_answer(prompt: str) -> str:
             "Pair 7–8h sleep with a strict puzzle wake-up alarm for consistent morning focus."
         )
 
+    # Live Cloud PDF search when signed in and prompt references notes/PDFs/subjects
+    tok = ensure_fresh_token()
+    if tok and any(w in q for w in ("pdf", "note", "paper", "mqp", "module", "syllabus", "book", "material", "find", "search", "java", "dsa", "os", "ddco", "math")):
+        stop = {"find", "search", "pdf", "pdfs", "notes", "note", "for", "me", "the", "my", "in", "on", "of", "give", "show", "about", "book", "books", "material", "materials"}
+        terms = [t.strip("?!.,") for t in q.split() if len(t.strip("?!.,")) >= 2 and t.strip("?!.,") not in stop]
+        if terms:
+            kw = urllib.parse.quote(f"*{terms[0]}*")
+            c_doc, docs = supabase_request(
+                "GET",
+                f"/rest/v1/documents?or=(title.ilike.{kw},subject.ilike.{kw})&select=title,subject,status&order=created_at.desc&limit=6",
+                token=tok, timeout=6,
+            )
+            if 200 <= c_doc < 300 and isinstance(docs, list) and docs:
+                lines = [f"### Matching Cloud PDFs for `{terms[0]}`"]
+                for doc in docs:
+                    lines.append(f"- **{doc.get('title')}** — {doc.get('subject') or 'General'}")
+                lines.append("\nOpen **Academics → Cloud PDFs** to download and view them directly.")
+                return "\n".join(lines)
+
     return (
-        f"Hi **{prof.get('full_name') or 'Student'}**! Built-in offline **Semestra AI** is ready (zero API key needed).\n\n"
+        f"Hi **{prof.get('full_name') or 'Student'}**! Built-in **Semestra AI** is ready (zero API key needed).\n\n"
         f"- **Open tasks:** {len(open_tasks)} ({len(overdue)} overdue)\n"
         f"- **Upcoming exams:** {len(exams)}\n"
         f"- **Focus today:** {int(fs.get('dailyMinutes') or 0)}m · **Streak:** {int(fs.get('streakDays') or 0)}d · **SGPA:** {sgpa:.2f}\n\n"
-        "Try: **Plan my day**, **Exam strategy**, **Java viva quiz**, **OS viva quiz**, or **Formula cheat-sheet**."
+        "Try: **Find Java PDFs**, **Plan my day**, **Exam strategy**, **Java viva quiz**, **OS viva quiz**, or **Formula cheat-sheet**."
     )
 
 
@@ -926,9 +975,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "message": "Invalid workspace payload."}); return
             with STATE_LOCK:
                 ws = load_workspace()
+                prev_ids = {
+                    str(x.get("id")) for list_k in ("tasks_json", "cards_json", "alarms_json", "habits_json", "schedules_json")
+                    for x in (ws.get(list_k) or []) if isinstance(x, dict) and x.get("id")
+                }
                 for k, v in incoming.items():
                     if not k.startswith("_"):
                         ws[k] = v
+                new_ids = {
+                    str(x.get("id")) for list_k in ("tasks_json", "cards_json", "alarms_json", "habits_json", "schedules_json")
+                    for x in (ws.get(list_k) or []) if isinstance(x, dict) and x.get("id")
+                }
+                removed = [rid for rid in (prev_ids - new_ids) if rid]
+                if removed:
+                    pp = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
+                    dead = list(dict.fromkeys([*(pp.get("deleted_ids") or []), *removed]))[-400:]
+                    pp["deleted_ids"] = dead
+                    ws["profile_prefs_json"] = pp
                 ws["_local_dirty"] = True
                 _write_json(WORKSPACE_FILE, ws)
             schedule_debounced_push_and_wallpaper()
@@ -1080,11 +1143,23 @@ class Handler(BaseHTTPRequestHandler):
 
 def _background_loop() -> None:
     last_wp, last_sync = time.time(), time.time()
+    last_date = dt.date.today()
+    last_overdue_sig: tuple[tuple[str, bool], ...] = ()
     while True:
         time.sleep(4)
         cfg = load_config()
+        now_dt = dt.datetime.now()
         now = time.time()
-        if cfg.get("auto_wallpaper", True) and (now - last_wp >= max(5, int(cfg.get("wallpaper_interval_min", 15))) * 60):
+        ws_now = load_workspace()
+        cur_sig = tuple(
+            (str(t.get("id") or ""), we._is_task_overdue(t, now_dt)[0])
+            for t in (ws_now.get("tasks_json") or []) if isinstance(t, dict) and not t.get("done")
+        )
+        day_rolled = now_dt.date() != last_date
+        overdue_flipped = bool(last_overdue_sig) and cur_sig != last_overdue_sig
+        last_date = now_dt.date()
+        last_overdue_sig = cur_sig
+        if cfg.get("auto_wallpaper", True) and (day_rolled or overdue_flipped or (now - last_wp >= max(5, int(cfg.get("wallpaper_interval_min", 15))) * 60)):
             last_wp = now
             try: apply_wallpaper_if_enabled(force=False, apply_now=True)
             except Exception: pass

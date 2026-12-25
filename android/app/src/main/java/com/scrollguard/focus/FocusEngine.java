@@ -268,6 +268,52 @@ final class FocusEngine {
         catch (Exception ignored) { Log.w(TAG, "Failed to read focus parking lot", ignored); return new JSONArray(); }
     }
 
+    static synchronized void restoreCloudStats(Context context, JSONObject fStats) {
+        if (context == null || fStats == null) return;
+        SharedPreferences prefs = Prefs.get(context);
+        SharedPreferences.Editor ed = prefs.edit();
+        if (fStats.optInt("dailyGoal", 0) > 0) {
+            ed.putInt("daily_focus_goal", fStats.optInt("dailyGoal", 180));
+        }
+        String todayKey = dayKey(LocalDate.now());
+        int cloudDaily = Math.max(0, fStats.optInt("dailyMinutes", 0));
+        if (cloudDaily > prefs.getInt(todayKey, 0)) {
+            ed.putInt(todayKey, cloudDaily);
+        }
+        int cloudSessions = Math.max(0, fStats.optInt("completedSessions", 0));
+        if (cloudSessions > prefs.getInt(COMPLETED_SESSIONS, 0)) {
+            ed.putInt(COMPLETED_SESSIONS, cloudSessions);
+        }
+        JSONObject histObj = fStats.optJSONObject("history");
+        if (histObj != null) {
+            java.util.Iterator<String> keys = histObj.keys();
+            while (keys.hasNext()) {
+                String d = keys.next();
+                int m = Math.max(0, histObj.optInt(d, 0));
+                if (d.length() == 10 && m > prefs.getInt(DAILY_PREFIX + d, 0)) {
+                    ed.putInt(DAILY_PREFIX + d, m);
+                }
+            }
+        }
+        JSONArray cloudPark = fStats.optJSONArray("parkingLot");
+        if (cloudPark != null && cloudPark.length() > 0) {
+            JSONArray merged = parkingLot(context);
+            java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+            for (int i = 0; i < merged.length(); i++) {
+                String s = merged.optString(i, "").trim();
+                if (!s.isEmpty()) seen.add(s);
+            }
+            for (int i = 0; i < cloudPark.length(); i++) {
+                String s = cloudPark.optString(i, "").trim();
+                if (!s.isEmpty()) seen.add(s);
+            }
+            JSONArray out = new JSONArray();
+            for (String s : seen) out.put(s);
+            ed.putString("focus_parking_lot_v1", out.toString());
+        }
+        ed.apply();
+    }
+
     static synchronized void parkThought(Context context, String text) {
         String clean = text == null ? "" : text.trim();
         if (clean.isEmpty()) return;

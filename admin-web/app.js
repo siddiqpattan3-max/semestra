@@ -11,6 +11,9 @@ let state = {
   comms: [],
   campusClubs: [],
   campusHelp: [],
+  campusActivities: [],
+  studyPosts: [],
+  studyStories: [],
   leaderboard: [],
   loginMode: "pwd",
   otpSent: false
@@ -134,13 +137,16 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
 $("refreshAllBtn").addEventListener("click", refreshAll);
 
 async function refreshAll() {
-  const [docsRes, usersRes, commsRes, lbRes, clubsRes, helpRes] = await Promise.all([
+  const [docsRes, usersRes, commsRes, lbRes, clubsRes, helpRes, actRes, postRes, storyRes] = await Promise.all([
     sb.from("documents").select("*").order("created_at", { ascending: false }).limit(500),
     sb.from("profiles").select("*").order("updated_at", { ascending: false }).limit(500),
     sb.from("communities").select("*").order("created_at", { ascending: false }).limit(200),
     sb.from("study_leaderboard").select("*").order("focus_week", { ascending: false }).limit(100),
     sb.from("campus_clubs_events").select("*").order("created_at", { ascending: false }).limit(150),
-    sb.from("campus_help_requests").select("*").order("created_at", { ascending: false }).limit(150)
+    sb.from("campus_help_requests").select("*").order("created_at", { ascending: false }).limit(150),
+    sb.from("campus_activities").select("*").order("created_at", { ascending: false }).limit(100),
+    sb.from("study_posts").select("*").order("created_at", { ascending: false }).limit(100),
+    sb.from("study_stories").select("*").order("created_at", { ascending: false }).limit(100)
   ]);
 
   state.docs = docsRes.data || [];
@@ -149,6 +155,9 @@ async function refreshAll() {
   state.leaderboard = lbRes.data || [];
   state.campusClubs = clubsRes.data || [];
   state.campusHelp = helpRes.data || [];
+  state.campusActivities = actRes.data || [];
+  state.studyPosts = postRes.data || [];
+  state.studyStories = storyRes.data || [];
 
   $("kpiDocs").textContent = state.docs.length;
   $("kpiPending").textContent = state.docs.filter((d) => d.status === "pending_review").length;
@@ -173,6 +182,14 @@ window.filterDocs = function(statusVal) {
 
 $("docSearch").addEventListener("input", renderDocs);
 $("docFilter").addEventListener("change", renderDocs);
+$("bulkApproveBtn").addEventListener("click", async () => {
+  const pending = state.docs.filter((d) => d.status === "pending_review");
+  if (!pending.length) { alert("No pending contributions to approve."); return; }
+  if (!confirm(`Approve and publish all ${pending.length} pending PDFs?`)) return;
+  const ids = pending.map((d) => d.id);
+  const { error } = await sb.from("documents").update({ visibility: "shared", status: "published" }).in("id", ids);
+  if (error) alert(error.message); else await refreshAll();
+});
 
 function renderDocs() {
   const q = $("docSearch").value.trim().toLowerCase();
@@ -348,7 +365,12 @@ function renderUsers() {
     <td>${esc(u.college || "—")}<div class="muted">${esc(u.usn || "")}</div></td>
     <td>Sem ${esc(u.semester || 1)} · ${esc(u.section || "—")}</td>
     <td><span class="pill ${u.role === "admin" ? "pill-green" : "pill-soft"}">${esc(u.role)}</span></td>
-    <td><button class="btn-soft btn-sm" onclick="openEditUser('${u.id}')">Edit Profile</button></td>
+    <td>
+      <div class="act-row">
+        <button class="btn-soft btn-sm" onclick="openEditUser('${u.id}')">Edit</button>
+        <button class="btn-primary btn-sm" onclick="openUserWorkspace('${u.id}')">Workspace</button>
+      </div>
+    </td>
   </tr>`).join("") || `<tr><td colspan="7" class="muted">No matching users.</td></tr>`;
 }
 
@@ -386,6 +408,32 @@ window.openEditUser = function(id) {
     if (error) alert(error.message);
     else { closeModal(); await refreshAll(); }
   });
+};
+
+window.openUserWorkspace = async function(id) {
+  const u = state.users.find((x) => x.id === id);
+  openModal(`Workspace: ${u ? (u.full_name || u.email) : id}`, `<div class="muted">Loading snapshot…</div><button id="edSaveBtn" class="btn-soft full">Close</button>`, () => closeModal());
+  const { data, error } = await sb.from("workspace_snapshots").select("*").eq("user_id", id).maybeSingle();
+  if (error || !data) {
+    $("modalBody").innerHTML = `<div class="muted" style="margin-bottom:12px;">${error ? esc(error.message) : "No cloud snapshot saved for this user yet."}</div><button id="edSaveBtn" class="btn-soft full">Close</button>`;
+    $("edSaveBtn").onclick = closeModal;
+    return;
+  }
+  const tasks = Array.isArray(data.tasks_json) ? data.tasks_json : [];
+  const openN = tasks.filter((t) => !t.done).length;
+  const persN = tasks.filter((t) => !t.done && String(t.kind || "").toLowerCase() === "personal").length;
+  const fs = data.focus_stats_json || {};
+  const pp = data.profile_prefs_json || {};
+  $("modalBody").innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+      <div class="kpi-card"><div class="kpi-label">Open Tasks</div><div class="kpi-val">${openN}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Personal</div><div class="kpi-val">${persN}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Focus Today</div><div class="kpi-val">${Number(fs.dailyMinutes || 0)}m</div></div>
+      <div class="kpi-card"><div class="kpi-label">Streak</div><div class="kpi-val">${Number(fs.streakDays || 0)}d</div></div>
+    </div>
+    <div class="muted" style="margin-bottom:8px;">Cards: ${(data.cards_json || []).length} · Alarms: ${(data.alarms_json || []).length} · Timetable slots: ${(pp.timetable || []).length} · Last sync: ${esc((data.updated_at || "").slice(0, 19).replace("T", " "))}</div>
+    <button id="edSaveBtn" class="btn-soft full">Close</button>`;
+  $("edSaveBtn").onclick = closeModal;
 };
 
 // ---------------------------------------------------------------------------
@@ -442,7 +490,7 @@ window.openCommRoom = async function(id) {
   const mems = memRes.data || [];
 
   const memHtml = mems.length
-    ? mems.map((m) => `<span class="pill pill-soft">${esc(m.username ? "@" + m.username : m.full_name || "Member")} (${esc(m.role)})</span>`).join(" ")
+    ? mems.map((m) => `<span class="pill pill-soft">${esc(m.username ? "@" + m.username : m.full_name || "Member")} (${esc(m.role)}) ${m.user_id && m.role !== "owner" ? `<a href="#" onclick="adminKickMember('${id}','${m.user_id}');return false;" style="color:#dc2626;margin-left:4px;text-decoration:none">✕</a>` : ""}</span>`).join(" ")
     : `<span class="muted">No members yet</span>`;
 
   const msgHtml = msgs.length
@@ -460,6 +508,11 @@ window.openCommRoom = async function(id) {
     : `<div class="muted" style="margin-bottom:10px;">No messages yet.</div>`;
 
   $("modalBody").innerHTML = `
+    <div style="margin-bottom:8px;display:flex;gap:8px;align-items:center;">
+      <label style="margin:0;white-space:nowrap;">Slow mode (sec):</label>
+      <input id="adminSlowSec" type="number" min="0" max="3600" value="${Number(c.slow_mode_seconds || 0)}" style="max-width:100px;" />
+      <button class="btn-soft btn-sm" onclick="adminSaveSlowMode('${id}')">Update</button>
+    </div>
     <div style="margin-bottom:10px;"><strong>Members (${mems.length}):</strong><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">${memHtml}</div></div>
     <div style="max-height:260px;overflow-y:auto;margin-bottom:10px;">${msgHtml}</div>
     <div style="display:flex;gap:8px;">
@@ -505,16 +558,29 @@ window.deleteComm = async function(id, name) {
   if (error) alert(error.message); else await refreshAll();
 };
 
-// Campus & Help Desk
+// Campus, Help Desk & Social Moderation
 // ---------------------------------------------------------------------------
+
+window.adminSaveSlowMode = async function(commId) {
+  const sec = Math.max(0, Number($("adminSlowSec").value || 0));
+  const { error } = await sb.from("communities").update({ slow_mode_seconds: sec }).eq("id", commId);
+  if (error) alert(error.message); else { await refreshAll(); alert(`Slow mode updated to ${sec}s.`); }
+};
+
+window.adminKickMember = async function(commId, userId) {
+  if (!confirm("Remove this member from the community?")) return;
+  const { error } = await sb.from("community_members").delete().eq("community_id", commId).eq("user_id", userId);
+  if (error) alert(error.message); else openCommRoom(commId);
+};
 
 $("campusEventForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const { error } = await sb.from("campus_clubs_events").insert({
     title: $("ceTitle").value.trim(),
-    category: $("ceCategory").value.trim() || "Event",
+    kind: $("ceKind").value || "event",
     college: $("ceCollege").value.trim() || "VTU",
-    event_date: $("ceDate").value || null,
+    event_date: $("ceDate").value.trim(),
+    location: $("ceLocation").value.trim(),
     description: $("ceDesc").value.trim(),
     created_by: state.session.user.id
   });
@@ -526,15 +592,15 @@ $("campusEventForm").addEventListener("submit", async (e) => {
 function renderCampus() {
   $("campusClubsTbody").innerHTML = state.campusClubs.map((c) => `<tr>
     <td><strong>${esc(c.title)}</strong><div class="muted">${esc(c.description || "")}</div></td>
-    <td><span class="pill pill-soft">${esc(c.category || "Event")}</span></td>
+    <td><span class="pill pill-soft">${esc((c.kind || "event").toUpperCase())}</span></td>
     <td>${esc(c.college || "—")}</td>
-    <td>${esc(c.event_date || "—")}</td>
+    <td>${esc(c.event_date || "—")}<div class="muted">${esc(c.location || "")}</div></td>
     <td class="actions-cell"><button class="btn-danger" onclick="delCampusClub('${c.id}')">Delete</button></td>
   </tr>`).join("") || `<tr><td colspan="5" class="muted">No campus clubs or events yet.</td></tr>`;
 
   $("campusHelpTbody").innerHTML = state.campusHelp.map((h) => `<tr>
-    <td><strong>${esc(h.title || "Help Request")}</strong><div class="muted">${esc(h.body || "")}</div></td>
-    <td>${esc(h.subject || "General")}</td>
+    <td><strong>${esc(h.subject || "Help Request")}</strong><div class="muted">${esc(h.message || "")}</div></td>
+    <td>${h.username ? "@" + esc(h.username) : esc((h.user_id || "").slice(0, 8))}</td>
     <td><span class="pill ${h.status === "resolved" ? "pill-green" : "pill-amber"}">${esc(h.status || "open")}</span></td>
     <td>${(h.created_at || "").slice(0, 10)}</td>
     <td class="actions-cell">
@@ -542,7 +608,41 @@ function renderCampus() {
       <button class="btn-danger" onclick="delCampusHelp('${h.id}')">Delete</button>
     </td>
   </tr>`).join("") || `<tr><td colspan="5" class="muted">No student help requests yet.</td></tr>`;
+
+  $("campusActTbody").innerHTML = state.campusActivities.map((a) => `<tr>
+    <td><strong>${esc(a.title)}</strong><div class="muted">${esc(a.note || "")}</div></td>
+    <td><span class="pill pill-soft">${esc(a.category || "Study")}</span></td>
+    <td>@${esc(a.username || "student")}</td>
+    <td>${esc(a.points || 0)} pts</td>
+    <td class="actions-cell"><button class="btn-danger" onclick="delCampusActivity('${a.id}')">Delete</button></td>
+  </tr>`).join("") || `<tr><td colspan="5" class="muted">No campus activities yet.</td></tr>`;
+
+  const socialRows = [
+    ...state.studyPosts.map((p) => ({ kind: "POST", id: p.id, author: p.username, text: p.caption, meta: p.subject_tag || "General", created: p.created_at })),
+    ...state.studyStories.map((s) => ({ kind: "STORY", id: s.id, author: s.username, text: s.caption, meta: "Exp " + (s.expires_at || "").slice(0, 10), created: s.created_at }))
+  ].sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+
+  $("socialModTbody").innerHTML = socialRows.map((x) => `<tr>
+    <td><span class="pill pill-soft">${x.kind}</span> <strong>@${esc(x.author || "student")}</strong></td>
+    <td>${esc(x.text || "(media)")}</td>
+    <td>${esc(x.meta)}</td>
+    <td>${esc((x.created || "").slice(0, 10))}</td>
+    <td class="actions-cell"><button class="btn-danger" onclick="delSocialItem('${x.kind}','${x.id}')">Delete</button></td>
+  </tr>`).join("") || `<tr><td colspan="5" class="muted">No study posts or stories yet.</td></tr>`;
 }
+
+window.delCampusActivity = async function(id) {
+  if (!confirm("Delete this campus activity?")) return;
+  const { error } = await sb.from("campus_activities").delete().eq("id", id);
+  if (error) alert(error.message); else await refreshAll();
+};
+
+window.delSocialItem = async function(kind, id) {
+  if (!confirm(`Delete this ${kind.toLowerCase()}?`)) return;
+  const tbl = kind === "STORY" ? "study_stories" : "study_posts";
+  const { error } = await sb.from(tbl).delete().eq("id", id);
+  if (error) alert(error.message); else await refreshAll();
+};
 
 window.delCampusClub = async function(id) {
   if (!confirm("Delete this club/event?")) return;

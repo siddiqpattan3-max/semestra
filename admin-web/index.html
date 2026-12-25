@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Semestra Admin Console</title>
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 </head>
 <body>
   <!-- Admin Login Gate -->
@@ -127,6 +127,7 @@
               <option value="private">Private</option>
               <option value="rejected">Rejected</option>
             </select>
+            <button type="button" id="bulkApproveBtn" class="btn-success">Approve All Pending</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -193,10 +194,15 @@
           <h3>Post Official Campus Club / Event</h3>
           <form id="campusEventForm" class="grid-form">
             <input id="ceTitle" type="text" placeholder="Club or Event Title *" required />
-            <input id="ceCategory" type="text" placeholder="Category (Club / Hackathon / Fest)" value="Event" />
+            <select id="ceKind">
+              <option value="club">Club</option>
+              <option value="event" selected>Event</option>
+              <option value="internship">Internship</option>
+            </select>
             <input id="ceCollege" type="text" placeholder="College (e.g. VTU / AITM)" value="VTU" />
-            <input id="ceDate" type="date" />
-            <input id="ceDesc" type="text" placeholder="Details / Venue / Link" />
+            <input id="ceDate" type="text" placeholder="Date / Schedule (e.g. 2027-01-18)" />
+            <input id="ceLocation" type="text" placeholder="Venue / Online" />
+            <input id="ceDesc" type="text" placeholder="Details / Link" />
             <button type="submit" class="btn-primary">+ Publish Club / Event</button>
           </form>
         </div>
@@ -205,7 +211,7 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Title</th><th>Category</th><th>College</th><th>Event Date</th><th>Actions</th></tr>
+                <tr><th>Title</th><th>Kind</th><th>College</th><th>Date / Venue</th><th>Actions</th></tr>
               </thead>
               <tbody id="campusClubsTbody"></tbody>
             </table>
@@ -216,9 +222,31 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Title / Question</th><th>Subject</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+                <tr><th>Subject / Message</th><th>From</th><th>Status</th><th>Created</th><th>Actions</th></tr>
               </thead>
               <tbody id="campusHelpTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel-card">
+          <h3>Campus Activities Log</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Activity</th><th>Category</th><th>Student</th><th>Points</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="campusActTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel-card">
+          <h3>Study Feed Posts &amp; Stories Moderation</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Type / Author</th><th>Caption</th><th>Tag / Expiry</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="socialModTbody"></tbody>
             </table>
           </div>
         </div>
