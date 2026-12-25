@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Semestra</string>
+    <string name="accessibility_service_name">Semestra study shield</string>
+    <string name="accessibility_description">Keeps engineering study sessions distraction-free across Instagram Reels, YouTube Shorts and Snapchat Spotlight, enforces focus allowlists, and optionally estimates short videos seen today. Screen information stays on this device.</string>
+    <string name="widget_today_classes">Today\'s classes</string>
+    <string name="widget_today_classes_description">Shows today\'s classes from your Semestra engineering timetable on the home screen.</string>
+    <string name="widget_today_tasks">Today\'s study tasks</string>
+    <string name="widget_today_tasks_description">Shows overdue study tasks and tasks due today on the home screen.</string>
+    <string name="widget_study_alarms">Study alarms &amp; shortcuts</string>
+    <string name="widget_study_alarms_description">Shows your next Semestra wake-up/study alarm, background alarm status, and quick Study, Focus &amp; Attendance shortcuts.</string>
+    <string name="widget_study_routine">Daily study routine</string>
+    <string name="widget_study_routine_description">Large home-screen checklist where you can mark daily study routines Done directly without opening the app.</string>
+    <string name="quick_focus_tile">Start study focus</string>
+    <string name="widget_engineering_brand">SEMESTRA  /  TIMETABLE</string>
+    <string name="widget_tasks_brand">SEMESTRA  /  STUDY TASKS</string>
+    <string name="widget_alarms_brand">SEMESTRA  /  ALARMS &amp; SHIELD</string>
+    <string name="widget_routine_brand">SEMESTRA  /  STUDY ROUTINE</string>
+    <string name="device_admin_label">Semestra Device Admin</string>
+    <string name="device_admin_description">Protects Semestra against accidental casual uninstallation until you explicitly deactivate Device Admin in Security settings.</string>
+</resources>

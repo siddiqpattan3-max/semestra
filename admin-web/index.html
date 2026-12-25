@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Semestra Admin Console</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <!-- Admin Login Gate -->
+  <div id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-badge">SEMESTRA ADMIN ONLY</div>
+      <h1>Admin Control Console</h1>
+      <p class="muted">Sign in with an administrator account (<code>profiles.role = 'admin'</code>) to manage PDFs, approve contributions, edit user profiles, and moderate communities.</p>
+      <form id="loginForm">
+        <div class="quick-row" style="margin-bottom:10px">
+          <button type="button" id="loginModePwd" class="btn-primary" style="flex:1">Password</button>
+          <button type="button" id="loginModeOtp" class="btn-soft" style="flex:1">Email OTP</button>
+        </div>
+        <label>Admin Email</label>
+        <input id="loginEmail" type="email" placeholder="siddiqpattan7@gmail.com" required />
+        <div id="pwdWrap">
+          <label>Password</label>
+          <input id="loginPassword" type="password" placeholder="••••••••" required />
+        </div>
+        <div id="otpWrap" class="hidden">
+          <label>6-Digit Email OTP</label>
+          <input id="loginOtpCode" type="text" placeholder="Click Send OTP first, then enter code" />
+        </div>
+        <div id="loginError" class="error-box hidden"></div>
+        <button type="submit" id="loginBtn" class="btn-primary full">Sign in to Admin Console</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Admin Shell -->
+  <div id="appView" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="logo-mark">S</div>
+        <div>
+          <div class="brand-name">Semestra</div>
+          <div class="brand-sub">ADMIN CONSOLE</div>
+        </div>
+      </div>
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="overview">Overview</button>
+        <button class="nav-item" data-tab="documents">Documents &amp; PDFs</button>
+        <button class="nav-item" data-tab="users">Users &amp; Profiles</button>
+        <button class="nav-item" data-tab="communities">Communities</button>
+        <button class="nav-item" data-tab="campus">Campus &amp; Help</button>
+        <button class="nav-item" data-tab="leaderboard">Leaderboard</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="adminBadge" class="admin-pill">Admin</div>
+        <button id="logoutBtn" class="btn-ghost full">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h2 id="pageTitle">Overview</h2>
+          <div id="pageSub" class="muted">Supabase + Tigris live administration</div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refreshAllBtn" class="btn-soft">Refresh Data</button>
+        </div>
+      </header>
+
+      <!-- 1. Overview -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Total Cloud PDFs</div><div id="kpiDocs" class="kpi-val">0</div></div>
+          <div class="kpi-card highlight"><div class="kpi-label">Pending Approvals</div><div id="kpiPending" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Registered Users</div><div id="kpiUsers" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Communities &amp; Groups</div><div id="kpiComms" class="kpi-val">0</div></div>
+        </div>
+        <div class="panel-card">
+          <h3>Quick Actions</h3>
+          <div class="quick-row">
+            <button class="btn-primary" onclick="switchTab('documents')">+ Upload / Manage PDFs</button>
+            <button class="btn-soft" onclick="filterDocs('pending_review'); switchTab('documents')">Review Pending Contributions</button>
+            <button class="btn-soft" onclick="switchTab('users')">Edit User Profiles</button>
+            <button class="btn-soft" onclick="switchTab('communities')">Moderate Communities</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Documents & Uploads -->
+      <section id="tab-documents" class="tab-panel hidden">
+        <div class="panel-card">
+          <h3>Upload PDF to Tigris &amp; Supabase</h3>
+          <form id="uploadForm" class="grid-form">
+            <input id="upFile" type="file" accept="application/pdf" required />
+            <input id="upTitle" type="text" placeholder="Document Title *" required />
+            <input id="upSubject" type="text" placeholder="Subject (e.g. 1BCS302 Java (OOP))" />
+            <select id="upCategory">
+              <option value="Notes">Notes</option>
+              <option value="Exam Prep">Exam Prep</option>
+              <option value="Question Papers">Question Papers</option>
+              <option value="Syllabus">Syllabus</option>
+              <option value="Lab Manual">Lab Manual</option>
+            </select>
+            <input id="upDesc" type="text" placeholder="Description (optional)" />
+            <select id="upVisibility">
+              <option value="shared">Shared (Published for all students)</option>
+              <option value="private">Private (Admin only)</option>
+            </select>
+            <button type="submit" id="upSubmitBtn" class="btn-primary">Upload PDF</button>
+          </form>
+          <div id="upProgressWrap" class="progress-wrap hidden">
+            <div class="progress-track"><div id="upProgressBar" class="progress-fill"></div></div>
+            <div id="upProgressText" class="muted">0%</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="toolbar">
+            <input id="docSearch" type="text" placeholder="Search PDFs by title, subject, description…" />
+            <select id="docFilter">
+              <option value="all">All Statuses</option>
+              <option value="pending_review">Pending Approval</option>
+              <option value="published">Shared &amp; Published</option>
+              <option value="private">Private</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Title</th><th>Subject</th><th>Status</th><th>Size</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="docsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Users & Profiles -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="panel-card">
+          <div class="toolbar">
+            <input id="userSearch" type="text" placeholder="Search by name, @username, email, USN, or college…" />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Name</th><th>@Username</th><th>Email</th><th>College / USN</th><th>Sem / Sec</th><th>Role</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="usersTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Communities -->
+      <section id="tab-communities" class="tab-panel hidden">
+        <div class="panel-card">
+          <h3>Create Official Community</h3>
+          <form id="commForm" class="grid-form">
+            <input id="commName" type="text" placeholder="Community Name *" required />
+            <input id="commDesc" type="text" placeholder="Description" />
+            <input id="commCollege" type="text" placeholder="College (e.g. VTU)" value="VTU" />
+            <select id="commPublic">
+              <option value="true">Public (Discoverable)</option>
+              <option value="false">Private (Invite code only)</option>
+            </select>
+            <select id="commBroadcast">
+              <option value="false">Interactive Group</option>
+              <option value="true">Broadcast Channel (Admins post)</option>
+            </select>
+            <button type="submit" class="btn-primary">+ Create Community</button>
+          </form>
+        </div>
+        <div class="panel-card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Name</th><th>Kind</th><th>Invite Code</th><th>Visibility</th><th>College</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="commsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Campus & Help Desk -->
+      <section id="tab-campus" class="tab-panel hidden">
+        <div class="panel-card">
+          <h3>Post Official Campus Club / Event</h3>
+          <form id="campusEventForm" class="grid-form">
+            <input id="ceTitle" type="text" placeholder="Club or Event Title *" required />
+            <input id="ceCategory" type="text" placeholder="Category (Club / Hackathon / Fest)" value="Event" />
+            <input id="ceCollege" type="text" placeholder="College (e.g. VTU / AITM)" value="VTU" />
+            <input id="ceDate" type="date" />
+            <input id="ceDesc" type="text" placeholder="Details / Venue / Link" />
+            <button type="submit" class="btn-primary">+ Publish Club / Event</button>
+          </form>
+        </div>
+        <div class="panel-card">
+          <h3>Campus Clubs &amp; Events</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Title</th><th>Category</th><th>College</th><th>Event Date</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="campusClubsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel-card">
+          <h3>Student Help Requests</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Title / Question</th><th>Subject</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="campusHelpTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Leaderboard -->
+      <section id="tab-leaderboard" class="tab-panel hidden">
+        <div class="panel-card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Student</th><th>College</th><th>Stream / Sem</th><th>Weekly Mins</th><th>Streak</th><th>Readiness</th></tr>
+              </thead>
+              <tbody id="lbTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Shared Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Edit</h3>
+        <button id="modalClose" class="btn-ghost">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

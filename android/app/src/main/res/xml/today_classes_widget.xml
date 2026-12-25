@@ -1,0 +1,13 @@
+<!-- Android may defer a one-shot midnight alarm in deep idle. This is a
+     battery-friendly fallback; Android coalesces widget updates and enforces
+     a minimum 30-minute cadence. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="180dp"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="120dp"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_today_classes"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_today_classes_description" />

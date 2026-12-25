@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Semestra Desktop</title>
+  <link rel="icon" href="/brand.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <script>window.__SEMESTRA_TOKEN__ = "__SEMESTRA_TOKEN_VALUE__";</script>
+
+  <div class="desktop-shell">
+    <!-- Clean Top Navigation Bar -->
+    <header class="topnav">
+      <div class="topnav-inner">
+        <div class="brand" id="brandHome" title="Go to Today Hub">
+          <img src="/brand.png" alt="Semestra" class="brand-logo" />
+          <span class="brand-name">Semestra</span>
+        </div>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button class="pnav-btn active" data-group="today">Today</button>
+          <button class="pnav-btn" data-group="study">Study</button>
+          <button class="pnav-btn" data-group="academics">Academics</button>
+          <button class="pnav-btn" data-group="connect">Community</button>
+          <button class="pnav-btn" data-group="studio">Studio</button>
+        </nav>
+
+        <div class="topnav-right">
+          <button id="cmdTriggerBtn" class="icon-pill" title="Quick Jump (Ctrl+K)">⌕ <span>Ctrl+K</span></button>
+          <div id="syncStatusPill" class="pill pill-muted">Ready</div>
+          <button id="syncNowBtn" class="btn-top-icon" title="Sync Cloud Now">↻</button>
+          <button id="quickWpBtn" class="btn-top-lime" title="Apply Live Wallpaper to PC">▣ Wallpaper</button>
+          <button id="themeToggleBtn" class="btn-top-icon" title="Toggle Dark / Light">◐</button>
+          <button id="authActionBtn" class="btn-top-user">Sign in</button>
+        </div>
+      </div>
+
+      <!-- Contextual Sub-Navigation Bar (shown cleanly only when a group has multiple tools) -->
+      <div id="subnavBar" class="subnav-bar hidden">
+        <div id="subnavInner" class="subnav-inner"></div>
+      </div>
+    </header>
+
+    <!-- Spacious Full-Width Content Container -->
+    <main class="workspace">
+      <div class="workspace-inner">
+        <div class="page-header">
+          <div>
+            <div id="pageEyebrow" class="eyebrow">SEMESTRA ENGINEERING HUB</div>
+            <h1 id="pageTitle">Today Hub</h1>
+          </div>
+        </div>
+        <div id="content"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div id="cmdModal" class="modal hidden">
+    <div class="modal-card" style="max-width:520px;padding:14px">
+      <input id="cmdInput" class="input" placeholder="Search any tool or action (e.g. 'wallpaper', 'add task', 'sleep')…" />
+      <div id="cmdResults" class="list" style="margin-top:10px;max-height:320px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="eyebrow">SUPABASE CLOUD ACCOUNT</div>
+          <h2 id="authTitle">Sign in to Semestra</h2>
+        </div>
+        <button id="closeAuthBtn" class="btn btn-icon">✕</button>
+      </div>
+      <div class="tab-switch">
+        <button id="authTabLogin" class="active">Sign in</button>
+        <button id="authTabOtp">OTP / Link</button>
+        <button id="authTabRegister">Register</button>
+      </div>
+      <form id="authForm" class="form-stack">
+        <div id="regFields" class="hidden form-stack">
+          <input id="authName" class="input" placeholder="Full name" />
+          <input id="authPhone" class="input" placeholder="Phone number (optional)" />
+          <input id="authCollege" class="input" placeholder="College (e.g. AITM Bhatkal / VTU)" />
+          <div class="row-2">
+            <input id="authUsn" class="input" placeholder="USN (optional)" />
+            <input id="authSection" class="input" placeholder="Section (e.g. B)" />
+          </div>
+        </div>
+        <input id="authEmail" class="input" type="email" placeholder="Email address" autocomplete="username" required />
+        <input id="authPassword" class="input" type="password" placeholder="Password" autocomplete="current-password" required />
+        <input id="authOtpCode" class="input hidden" type="text" placeholder="6-digit OTP OR paste Gmail / redirect link" />
+        <div id="authError" class="error-box hidden"></div>
+        <button id="authSubmitBtn" class="btn btn-accent" type="submit" style="padding:11px">Sign in & Sync</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Generic Edit Modal -->
+  <div id="editModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="editModalTitle">Edit</h2>
+        <button id="closeEditModalBtn" class="btn btn-icon">✕</button>
+      </div>
+      <div id="editModalBody"></div>
+    </div>
+  </div>
+
+  <button id="fabAi" class="fab-ai" title="Ask Semestra AI">✦</button>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
