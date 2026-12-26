@@ -530,7 +530,7 @@ final class SupabaseClient {
                     .put("longestStreakDays", FocusEngine.longestStreakDays(context))
                     .put("completedSessions", FocusEngine.completedSessions(context))
                     .put("dailyGoal", Prefs.get(context).getInt("daily_focus_goal", 180))
-                    .put("history", FocusEngine.history(context))
+                    .put("history", FocusEngine.dailyHistoryMap(context))
                     .put("parkingLot", FocusEngine.parkingLot(context));
             JSONArray deletedArr;
             try { deletedArr = new JSONArray(Prefs.get(context).getString("sync_deleted_ids_v1", "[]")); }

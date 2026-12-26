@@ -263,6 +263,23 @@ final class FocusEngine {
         catch (Exception ignored) { Log.w(TAG, "Failed to read focus session history", ignored); return new JSONArray(); }
     }
 
+    /** Daily focus minutes keyed by ISO date (yyyy-MM-dd) for cross-device cloud sync. */
+    static synchronized JSONObject dailyHistoryMap(Context context) {
+        advance(context);
+        JSONObject map = new JSONObject();
+        for (Map.Entry<String, ?> entry : Prefs.get(context).getAll().entrySet()) {
+            String key = entry.getKey();
+            if (key != null && key.startsWith(DAILY_PREFIX) && entry.getValue() instanceof Number) {
+                String date = key.substring(DAILY_PREFIX.length());
+                int mins = Math.max(0, ((Number) entry.getValue()).intValue());
+                if (date.length() == 10 && mins > 0) {
+                    try { map.put(date, mins); } catch (Exception ignored) { }
+                }
+            }
+        }
+        return map;
+    }
+
     static synchronized JSONArray parkingLot(Context context) {
         try { return new JSONArray(Prefs.get(context).getString("focus_parking_lot_v1", "[]")); }
         catch (Exception ignored) { Log.w(TAG, "Failed to read focus parking lot", ignored); return new JSONArray(); }

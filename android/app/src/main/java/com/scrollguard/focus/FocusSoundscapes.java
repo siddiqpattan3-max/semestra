@@ -129,8 +129,9 @@ final class FocusSoundscapes {
         if (SOUND_CUSTOM.equals(kind)) {
             String uriStr = Prefs.get(context).getString(KEY_CUSTOM_URI, "");
             if (uriStr.isEmpty()) return;
+            MediaPlayer mp = null;
             try {
-                MediaPlayer mp = new MediaPlayer();
+                mp = new MediaPlayer();
                 mp.setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -144,6 +145,9 @@ final class FocusSoundscapes {
                 customPlayer = mp;
                 playingKind = SOUND_CUSTOM;
             } catch (Throwable ignored) {
+                if (mp != null) {
+                    try { mp.release(); } catch (Throwable ignored2) { }
+                }
                 stop();
             }
             return;

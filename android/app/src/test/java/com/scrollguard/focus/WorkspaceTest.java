@@ -1038,4 +1038,36 @@ public class WorkspaceTest {
         assertEquals("2.00 MB", DocumentStorageClient.formatBytes(2L * 1024L * 1024L));
         assertEquals("512 KB", DocumentStorageClient.formatBytes(512L * 1024L));
     }
+
+    @Test public void focusDailyHistoryMapRoundTripsWithCloudStats() throws Exception {
+        String today = LocalDate.now().toString();
+        Prefs.get(c).edit().putInt("focus_engine_daily_" + today, 45).commit();
+        JSONObject payload = SupabaseClient.buildSnapshotPayload(c);
+        JSONObject fs = payload.getJSONObject("focus_stats_json");
+        JSONObject hist = fs.getJSONObject("history");
+        assertEquals(45, hist.getInt(today));
+
+        Prefs.get(c).edit().putInt("focus_engine_daily_" + today, 0).commit();
+        FocusEngine.restoreCloudStats(c, fs);
+        assertEquals(45, Prefs.get(c).getInt("focus_engine_daily_" + today, 0));
+    }
+
+    @Test public void todayTasksWidgetFiltersFutureAndIncludesDueTodayOrNoLimit() throws Exception {
+        LocalDate today = LocalDate.now();
+        WorkspaceData.putTask(c, new JSONObject().put("id", "t-late").put("title", "Late").put("due", today.minusDays(1).toString()).put("done", false));
+        WorkspaceData.putTask(c, new JSONObject().put("id", "t-today").put("title", "Today").put("due", today.toString()).put("done", false));
+        WorkspaceData.putTask(c, new JSONObject().put("id", "t-nolimit").put("title", "Personal").put("kind", "Personal").put("due", "").put("done", false));
+        WorkspaceData.putTask(c, new JSONObject().put("id", "t-future").put("title", "Future").put("due", today.plusDays(2).toString()).put("done", false));
+
+        List<JSONObject> visible = TodayTasksWidget.visibleTasks(c, today);
+        assertEquals(3, visible.size());
+    }
+
+    @Test public void studyAlarmsSaveAndScheduleNextAlarm() {
+        assertTrue(StudyAlarms.save(c, "", 6, 30, "Morning Java", 0, true, false, true));
+        assertNotNull(StudyAlarms.nextScheduled(c, ZonedDateTime.now()));
+        String id = StudyAlarms.list(c).get(0).optString("id");
+        StudyAlarms.markFired(c, id);
+        assertFalse(StudyAlarms.list(c).get(0).optBoolean("enabled", true));
+    }
 }
