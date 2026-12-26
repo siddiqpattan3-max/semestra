@@ -314,15 +314,25 @@ class SemestraTaskWidget:
         return b
 
     def _place_initial(self) -> None:
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
         pos = _read_json(POS_FILE, None)
         if isinstance(pos, dict) and "x" in pos and "y" in pos:
             x, y = int(pos["x"]), int(pos["y"])
         else:
-            sw = self.root.winfo_screenwidth()
-            sh = self.root.winfo_screenheight()
             x = max(20, sw - self.width - 24)
             y = max(20, sh - self.height - 68)
+        x = max(0, min(x, max(0, sw - 80)))
+        y = max(0, min(y, max(0, sh - 80)))
         self.root.geometry(f"{self.width}x{self.height}+{x}+{y}")
+
+    def bring_to_front(self) -> None:
+        self._place_initial()
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        if not self.pinned:
+            self.root.after(250, lambda: self.root.attributes("-topmost", self.pinned))
 
     def _start_drag(self, event: tk.Event) -> None:
         self._drag_x = event.x_root - self.root.winfo_x()
@@ -719,12 +729,33 @@ def main() -> None:
     lock_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         lock_sock.bind(("127.0.0.1", 47829))
-        lock_sock.listen(1)
+        lock_sock.listen(4)
     except OSError:
-        return  # Widget already open — avoid duplicate windows
+        # Widget already open — wake and raise it to the front instead of exiting silently
+        try:
+            with socket.create_connection(("127.0.0.1", 47829), timeout=1.0) as s:
+                s.sendall(b"SHOW\n")
+        except Exception:
+            pass
+        return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     root = tk.Tk()
-    SemestraTaskWidget(root)
+    app = SemestraTaskWidget(root)
+    app.bring_to_front()
+
+    def _listen_show() -> None:
+        while True:
+            try:
+                conn, _ = lock_sock.accept()
+                with conn:
+                    conn.recv(64)
+                root.after(0, app.bring_to_front)
+            except OSError:
+                break
+            except Exception:
+                pass
+
+    threading.Thread(target=_listen_show, daemon=True).start()
     root.mainloop()
 
 
