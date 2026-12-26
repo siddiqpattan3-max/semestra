@@ -339,6 +339,28 @@ def _merge_tombstones(local_pp: dict[str, Any], cloud_pp: dict[str, Any]) -> lis
     return merged[-400:]
 
 
+def _has_local_workspace_data(ws: dict[str, Any]) -> bool:
+    for key in ("tasks_json", "cards_json", "alarms_json", "habits_json", "gpa_subjects_json", "schedules_json"):
+        val = ws.get(key)
+        if isinstance(val, list) and len(val) > 0:
+            return True
+    fs = ws.get("focus_stats_json")
+    if isinstance(fs, dict) and (int(fs.get("totalMinutes") or 0) > 0 or int(fs.get("dailyMinutes") or 0) > 0):
+        return True
+    pp = ws.get("profile_prefs_json")
+    if isinstance(pp, dict) and isinstance(pp.get("sleep_sessions"), list) and len(pp["sleep_sessions"]) > 0:
+        return True
+    return False
+
+
+def _backup_workspace_before_pull(ws: dict[str, Any]) -> None:
+    if _has_local_workspace_data(ws):
+        try:
+            _write_json(DATA_DIR / "workspace.pre_sync_backup.json", ws)
+        except Exception:
+            pass
+
+
 def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
     token = ensure_fresh_token()
     uid = (load_session().get("user") or {}).get("id") or ""
@@ -360,6 +382,7 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
     snap = rows[0]
     with STATE_LOCK:
         ws = load_workspace()
+        _backup_workspace_before_pull(ws)
         cp_all = snap.get("profile_prefs_json") if isinstance(snap.get("profile_prefs_json"), dict) else {}
         lp_all = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
         merged_dead = _merge_tombstones(lp_all, cp_all)
@@ -421,7 +444,7 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
                     lp["timetable"] = _merge_by_id(lp.get("timetable") or [], cp["timetable"], dead_set)
                 if isinstance(cp.get("sleep_sessions"), list) and not lp.get("sleep_sessions"):
                     lp["sleep_sessions"] = cp["sleep_sessions"]
-                if isinstance(cp.get("alarm_history"), list):
+                if isinstance(cp.get("alarm_history"), list) and cp["alarm_history"] and not lp.get("alarm_history"):
                     lp["alarm_history"] = cp["alarm_history"]
                 lp["deleted_ids"] = merged_dead
             else:
@@ -486,6 +509,19 @@ def push_to_cloud() -> dict[str, Any]:
     return {"ok": True, "message": "Synced to Supabase cloud!", "workspace": load_workspace()}
 
 
+def _sync_after_login() -> dict[str, Any]:
+    """Preserve any tasks/plans created before login by merging with cloud instead of wiping."""
+    ws = load_workspace()
+    if _has_local_workspace_data(ws) or ws.get("_local_dirty"):
+        res = pull_from_cloud(merge_local=True)
+        if res.get("ok"):
+            pushed = push_to_cloud()
+            if pushed.get("ok"):
+                return pushed
+        return res
+    return pull_from_cloud(merge_local=False)
+
+
 def smart_sync() -> dict[str, Any]:
     """Conflict-safe bidirectional sync: merges if BOTH phone and laptop changed."""
     token = ensure_fresh_token()
@@ -499,7 +535,7 @@ def smart_sync() -> dict[str, Any]:
     code, rows = supabase_request("GET", f"/rest/v1/workspace_snapshots?user_id=eq.{urllib.parse.quote(uid)}&select=updated_at", token=token)
     cloud_ts = rows[0].get("updated_at") or "" if (200 <= code < 300 and isinstance(rows, list) and rows) else ""
 
-    if local_dirty and cloud_ts and cloud_ts != local_ts:
+    if (local_dirty and cloud_ts and cloud_ts != local_ts) or (not local_ts and _has_local_workspace_data(ws)):
         pull_from_cloud(merge_local=True)
         return push_to_cloud()
     if local_dirty:
@@ -868,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = {"access_token": res["access_token"], "refresh_token": res.get("refresh_token") or "",
                         "expires_at": time.time() + float(res.get("expires_in") or 3600), "user": res.get("user") or {}}
                 _write_json(SESSION_FILE, sess)
-                sync_res = pull_from_cloud(merge_local=False)
+                sync_res = _sync_after_login()
                 self._send_json(200, {"ok": True, "message": "Signed in & synced from cloud!", "user": sess["user"],
                                       "profile": load_profile(), "workspace": load_workspace(), "sync": sync_res, "wallpaper": wallpaper_status_payload()})
             else:
@@ -888,7 +924,9 @@ class Handler(BaseHTTPRequestHandler):
                     if uid:
                         supabase_request("POST", "/rest/v1/profiles?on_conflict=id", token=sess["access_token"],
                                          body={"id": uid, "email": email, **meta}, prefer="resolution=merge-duplicates,return=minimal")
-                    self._send_json(200, {"ok": True, "signed_in": True, "message": "Account created & signed in!", "user": sess["user"]})
+                    sync_res = _sync_after_login()
+                    self._send_json(200, {"ok": True, "signed_in": True, "message": "Account created & signed in!", "user": sess["user"],
+                                          "profile": load_profile(), "workspace": load_workspace(), "sync": sync_res, "wallpaper": wallpaper_status_payload()})
                 else:
                     self._send_json(200, {"ok": True, "signed_in": False, "message": "Check your email to verify, then sign in."})
             else:
@@ -913,7 +951,7 @@ class Handler(BaseHTTPRequestHandler):
             sess = {"access_token": access_tok, "refresh_token": refresh_tok,
                     "expires_at": time.time() + expires_in, "user": ures}
             _write_json(SESSION_FILE, sess)
-            sync_res = pull_from_cloud(merge_local=False)
+            sync_res = _sync_after_login()
             self._send_json(200, {"ok": True, "message": "Signed in & synced!", "user": ures,
                                   "profile": load_profile(), "workspace": load_workspace(), "sync": sync_res, "wallpaper": wallpaper_status_payload()})
             return
@@ -946,7 +984,7 @@ class Handler(BaseHTTPRequestHandler):
                     if 200 <= ucode < 300 and isinstance(ures, dict) and ures.get("id"):
                         sess = {"access_token": acc, "refresh_token": ref, "expires_at": time.time() + exp, "user": ures}
                         _write_json(SESSION_FILE, sess)
-                        sync_res = pull_from_cloud(merge_local=False)
+                        sync_res = _sync_after_login()
                         self._send_json(200, {"ok": True, "message": "Signed in via link & synced!", "user": ures,
                                               "profile": load_profile(), "workspace": load_workspace(), "sync": sync_res, "wallpaper": wallpaper_status_payload()})
                         return
@@ -969,7 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = {"access_token": res["access_token"], "refresh_token": res.get("refresh_token") or "",
                         "expires_at": time.time() + float(res.get("expires_in") or 3600), "user": res.get("user") or {}}
                 _write_json(SESSION_FILE, sess)
-                sync_res = pull_from_cloud(merge_local=False)
+                sync_res = _sync_after_login()
                 self._send_json(200, {"ok": True, "message": "Signed in & synced!", "user": sess["user"],
                                       "profile": load_profile(), "workspace": load_workspace(), "sync": sync_res, "wallpaper": wallpaper_status_payload()})
             else:
