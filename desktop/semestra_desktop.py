@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -379,18 +380,28 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
             elif snap.get(key) and not ws.get(key):
                 ws[key] = snap[key]
         if isinstance(snap.get("focus_stats_json"), dict):
+            cf = snap["focus_stats_json"]
+            lf = ws["focus_stats_json"]
+            # Normalize history to a date->minutes dict so Android's JSONArray never clobbers PC history
+            ch = cf.get("history")
+            cf_hist: dict[str, int] = {}
+            if isinstance(ch, dict):
+                cf_hist = {str(k): int(v or 0) for k, v in ch.items() if isinstance(k, str) and len(k) == 10 and str(v or "0").isdigit()}
+            elif isinstance(ch, list):
+                for entry in ch:
+                    if isinstance(entry, dict) and entry.get("date"):
+                        dk = str(entry["date"])[:10]
+                        cf_hist[dk] = max(cf_hist.get(dk, 0), int(entry.get("minutes") or 0))
             if merge_local:
-                # keep higher daily/total minutes when merging
-                cf = snap["focus_stats_json"]
-                lf = ws["focus_stats_json"]
                 lf["dailyMinutes"] = max(int(lf.get("dailyMinutes") or 0), int(cf.get("dailyMinutes") or 0))
                 lf["weeklyMinutes"] = max(int(lf.get("weeklyMinutes") or 0), int(cf.get("weeklyMinutes") or 0))
                 lf["totalMinutes"] = max(int(lf.get("totalMinutes") or 0), int(cf.get("totalMinutes") or 0))
                 lf["streakDays"] = max(int(lf.get("streakDays") or 0), int(cf.get("streakDays") or 0))
                 lf["completedSessions"] = max(int(lf.get("completedSessions") or 0), int(cf.get("completedSessions") or 0))
-                if isinstance(cf.get("history"), dict):
-                    merged_h = dict(cf["history"])
-                    for hk, hv in (lf.get("history") or {}).items():
+                if cf_hist:
+                    lh = lf.get("history") if isinstance(lf.get("history"), dict) else {}
+                    merged_h = dict(cf_hist)
+                    for hk, hv in lh.items():
                         try:
                             merged_h[hk] = max(int(merged_h.get(hk) or 0), int(hv or 0))
                         except Exception:
@@ -399,7 +410,9 @@ def pull_from_cloud(merge_local: bool = False) -> dict[str, Any]:
                 if isinstance(cf.get("parkingLot"), list):
                     lf["parkingLot"] = list(dict.fromkeys([*(lf.get("parkingLot") or []), *cf["parkingLot"]]))[-50:]
             else:
-                ws["focus_stats_json"].update(snap["focus_stats_json"])
+                prev_hist = lf.get("history") if isinstance(lf.get("history"), dict) else {}
+                lf.update({k: v for k, v in cf.items() if k != "history"})
+                lf["history"] = cf_hist if cf_hist else prev_hist
         if isinstance(snap.get("profile_prefs_json"), dict):
             if merge_local:
                 cp = snap["profile_prefs_json"]
@@ -618,7 +631,8 @@ def local_ai_answer(prompt: str) -> str:
     tok = ensure_fresh_token()
     if tok and any(w in q for w in ("pdf", "note", "paper", "mqp", "module", "syllabus", "book", "material", "find", "search", "java", "dsa", "os", "ddco", "math")):
         stop = {"find", "search", "pdf", "pdfs", "notes", "note", "for", "me", "the", "my", "in", "on", "of", "give", "show", "about", "book", "books", "material", "materials"}
-        terms = [t.strip("?!.,") for t in q.split() if len(t.strip("?!.,")) >= 2 and t.strip("?!.,") not in stop]
+        terms = [re.sub(r"[^a-zA-Z0-9 _-]", "", t).strip() for t in q.split() if t.strip("?!.,") not in stop]
+        terms = [t for t in terms if len(t) >= 2]
         if terms:
             kw = urllib.parse.quote(f"*{terms[0]}*")
             c_doc, docs = supabase_request(

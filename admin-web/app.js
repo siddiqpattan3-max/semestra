@@ -619,7 +619,7 @@ function renderCampus() {
 
   const socialRows = [
     ...state.studyPosts.map((p) => ({ kind: "POST", id: p.id, author: p.username, text: p.caption, meta: p.subject_tag || "General", created: p.created_at })),
-    ...state.studyStories.map((s) => ({ kind: "STORY", id: s.id, author: s.username, text: s.caption, meta: "Exp " + (s.expires_at || "").slice(0, 10), created: s.created_at }))
+    ...state.studyStories.map((s) => ({ kind: "STORY", id: s.id, author: s.username, text: s.text_content, meta: "Exp " + (s.expires_at || "").slice(0, 10), created: s.created_at }))
   ].sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
 
   $("socialModTbody").innerHTML = socialRows.map((x) => `<tr>

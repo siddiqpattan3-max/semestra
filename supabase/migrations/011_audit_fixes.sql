@@ -139,7 +139,7 @@ CREATE TRIGGER trg_guard_dm_msg_update
     BEFORE UPDATE ON public.dm_messages
     FOR EACH ROW EXECUTE FUNCTION public.guard_dm_message_update();
 
--- Prevent non-owners from rewriting story captions/media when recording views
+-- Prevent non-owners from rewriting story text/media when recording views
 CREATE OR REPLACE FUNCTION public.guard_story_update()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -150,7 +150,7 @@ BEGIN
     IF current_setting('request.jwt.claim.role', true) = 'authenticated'
        AND auth.uid() IS DISTINCT FROM old.user_id
        AND NOT public.is_admin(auth.uid()) THEN
-        IF new.caption IS DISTINCT FROM old.caption
+        IF new.text_content IS DISTINCT FROM old.text_content
            OR new.media_url IS DISTINCT FROM old.media_url
            OR new.user_id IS DISTINCT FROM old.user_id THEN
             RAISE EXCEPTION 'Only the author or an admin can edit a story';

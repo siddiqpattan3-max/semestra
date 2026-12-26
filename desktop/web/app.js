@@ -1240,7 +1240,7 @@
           <form id="svForm" class="row-flex" style="margin-top:10px"><input id="svBody" class="input" style="flex:1" placeholder="Save a note to self…" required /><button class="btn btn-lime" type="submit">Save</button></form>`
         : state.commSubTab === "starred" ? `
           <div class="card-head"><h2>Starred Messages</h2><button class="btn btn-soft" id="stRef">↻</button></div>
-          <div class="list" style="overflow-y:auto">${(state.starredMessages || []).map((m) => `<div class="item-row"><div class="item-main"><div class="item-title">${esc(m.sender_name || "Message")}</div><div class="item-sub">${esc(m.body || "")}</div></div><button class="btn btn-danger" style="padding:4px 8px" data-unstar="${esc(m.id)}">✕</button></div>`).join("") || `<div class="muted">Star any chat message to pin it here.</div>`}</div>`
+          <div class="list" style="overflow-y:auto">${(state.starredMessages || []).map((m) => `<div class="item-row"><div class="item-main"><div class="item-title">${esc(m.source_label || "Message")}</div><div class="item-sub">${esc(m.body || "")}</div></div><button class="btn btn-danger" style="padding:4px 8px" data-unstar="${esc(m.id)}">✕</button></div>`).join("") || `<div class="muted">Star any chat message to pin it here.</div>`}</div>`
         : state.commSubTab === "feed" ? `
           <div class="card-head"><h2>Study Feed</h2><div class="row-flex"><button class="btn btn-lime" id="fdNewBtn">+ New Post</button><button class="btn btn-soft" id="fdRef">↻</button></div></div>
           <div class="list" style="overflow-y:auto">${(state.studyPosts || []).map((p) => {
@@ -1253,7 +1253,7 @@
           }).join("") || `<div class="muted">No study posts yet — share a tip or note!</div>`}</div>`
         : state.commSubTab === "stories" ? `
           <div class="card-head"><h2>24h Study Stories</h2><div class="row-flex"><button class="btn btn-lime" id="styNewBtn">+ Post Story</button><button class="btn btn-soft" id="styRef">↻</button></div></div>
-          <div class="grid-2" style="overflow-y:auto">${(state.studyStories || []).map((s) => `<div class="card" style="padding:12px"><div class="eyebrow">@${esc(s.username || "student")}</div><p style="margin:6px 0;font-size:13.5px">${esc(s.caption || "")}</p><div class="muted" style="font-size:11px">Expires ${esc((s.expires_at || "").slice(11, 16) || "24h")}</div></div>`).join("") || `<div class="muted">No active stories yet.</div>`}</div>`
+          <div class="grid-2" style="overflow-y:auto">${(state.studyStories || []).map((s) => `<div class="card" style="padding:12px"><div class="eyebrow">@${esc(s.username || "student")}</div><p style="margin:6px 0;font-size:13.5px">${esc(s.text_content || "")}</p><div class="muted" style="font-size:11px">Expires ${esc((s.expires_at || "").slice(11, 16) || "24h")}</div></div>`).join("") || `<div class="muted">No active stories yet.</div>`}</div>`
         : state.commSubTab === "leaderboard" ? `
           <div class="card-head"><h2>Classmate & University Leaderboard</h2></div>
           <div class="list" style="overflow-y:auto">${state.leaderboard.map((u, i) => `<div class="item-row">
@@ -1319,7 +1319,7 @@
       $("stForm").onsubmit = async (e) => {
         e.preventDefault();
         const exp = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-        const r = await sbProxy("POST", "/rest/v1/study_stories", { user_id: state.user.id, username: state.profile.username || state.profile.full_name || "student", caption: $("stCap").value.trim(), expires_at: exp });
+        const r = await sbProxy("POST", "/rest/v1/study_stories", { user_id: state.user.id, username: state.profile.username || state.profile.full_name || "student", text_content: $("stCap").value.trim(), expires_at: exp });
         closeModal(); toast(r.ok ? "Story posted!" : (r.message || "Failed")); loadSocialExtras();
       };
     };
@@ -1414,7 +1414,8 @@
     }));
     c.querySelectorAll("[data-star-msg]").forEach((b) => (b.onclick = async () => {
       const msg = state.messages.find((x) => x.id === b.dataset.starMsg); if (!msg) return;
-      const r = await sbProxy("POST", "/rest/v1/starred_messages", { user_id: state.user.id, source_type: "community", source_id: msg.id, sender_name: msg.sender_name || "Student", body: msg.body || "" });
+      const label = `${state.activeComm?.name || "Community"} · ${msg.sender_name || "Student"}`;
+      const r = await sbProxy("POST", "/rest/v1/starred_messages", { user_id: state.user.id, source_label: label, body: msg.body || "" });
       toast(r.ok ? "Starred!" : (r.message || "Could not star")); loadSocialExtras();
     }));
     c.querySelectorAll("[data-save-msg]").forEach((b) => (b.onclick = async () => {
