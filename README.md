@@ -27,7 +27,7 @@ Or use `desktop/Launch Semestra Desktop.bat` and `desktop/Launch Semestra Widget
 
 ### 2. Run Automated Tests
 ```powershell
-# Desktop, Widget & Wallpaper Python tests
+# Desktop, Widget & Wallpaper Python tests (8 tests)
 python -m unittest discover -s desktop -v
 
 # Frontend JS syntax checks

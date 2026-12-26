@@ -605,16 +605,16 @@ final class SupabaseClient {
         return new java.util.LinkedHashSet<>(list);
     }
 
-    private static JSONArray mergeArraysById(JSONArray local, JSONArray cloud, java.util.Set<String> dead) {
+    static JSONArray mergeArraysById(JSONArray local, JSONArray cloud, java.util.Set<String> dead) {
         java.util.LinkedHashMap<String, JSONObject> map = new java.util.LinkedHashMap<>();
-        JSONArray noId = new JSONArray();
+        java.util.LinkedHashMap<String, JSONObject> noId = new java.util.LinkedHashMap<>();
         if (cloud != null) {
             for (int i = 0; i < cloud.length(); i++) {
                 JSONObject o = cloud.optJSONObject(i);
                 if (o == null) continue;
                 String id = o.optString("id", "");
                 if (!id.isEmpty()) { if (!dead.contains(id)) map.put(id, o); }
-                else noId.put(o);
+                else noId.put(o.toString(), o);
             }
         }
         if (local != null) {
@@ -623,11 +623,12 @@ final class SupabaseClient {
                 if (o == null) continue;
                 String id = o.optString("id", "");
                 if (!id.isEmpty()) { if (!dead.contains(id)) map.put(id, o); }
+                else noId.put(o.toString(), o);
             }
         }
         JSONArray out = new JSONArray();
         for (JSONObject o : map.values()) out.put(o);
-        for (int i = 0; i < noId.length(); i++) out.put(noId.opt(i));
+        for (JSONObject o : noId.values()) out.put(o);
         return out;
     }
 
@@ -802,6 +803,23 @@ final class SupabaseClient {
                                             EngineeringPlanner.saveReminders(app, mergeArraysById(WorkspaceData.tasks(app), cSnap.optJSONArray("tasks_json"), dead));
                                         if (cSnap.optJSONArray("cards_json") != null)
                                             WorkspaceData.save(app, "cards", mergeArraysById(WorkspaceData.read(app, "cards"), cSnap.optJSONArray("cards_json"), dead));
+                                        if (cSnap.optJSONArray("alarms_json") != null) {
+                                            JSONArray localAl = new JSONArray();
+                                            try { localAl = new JSONArray(Prefs.get(app).getString(StudyAlarms.KEY, "[]")); } catch (Exception ignored) { }
+                                            Prefs.get(app).edit().putString(StudyAlarms.KEY, mergeArraysById(localAl, cSnap.optJSONArray("alarms_json"), dead).toString()).apply();
+                                        }
+                                        if (cSnap.optJSONArray("habits_json") != null) {
+                                            Prefs.get(app).edit().putString("discipline_habits_v1", mergeArraysById(DisciplineHabits.all(app), cSnap.optJSONArray("habits_json"), dead).toString()).apply();
+                                        }
+                                        if (cSnap.optJSONArray("schedules_json") != null) {
+                                            StudySchedules.save(app, mergeArraysById(StudySchedules.all(app), cSnap.optJSONArray("schedules_json"), dead));
+                                        }
+                                        if (cSnap.optJSONArray("gpa_subjects_json") != null) {
+                                            Prefs.get(app).edit().putString("gpa_subjects_v1_" + StudyCatalog.selectionKey(app), mergeArraysById(GpaCalculator.subjects(app), cSnap.optJSONArray("gpa_subjects_json"), dead).toString()).apply();
+                                        }
+                                        if (cPrefs != null && cPrefs.optJSONArray("timetable") != null) {
+                                            EngineeringPlanner.saveTimetable(app, mergeArraysById(EngineeringPlanner.timetable(app), cPrefs.optJSONArray("timetable"), dead));
+                                        }
                                         if (cSnap.optJSONObject("focus_stats_json") != null)
                                             FocusEngine.restoreCloudStats(app, cSnap.optJSONObject("focus_stats_json"));
                                     } finally {

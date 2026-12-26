@@ -72,6 +72,8 @@ final class DisciplineHabits {
     }
 
     static void remove(Context context, String id) {
+        if (id == null || id.trim().isEmpty()) return;
+        SupabaseClient.recordDeletedId(context, id);
         JSONArray all = all(context);
         for (int i = all.length() - 1; i >= 0; i--) {
             JSONObject item = all.optJSONObject(i);

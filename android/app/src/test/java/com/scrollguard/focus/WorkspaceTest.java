@@ -1070,4 +1070,31 @@ public class WorkspaceTest {
         StudyAlarms.markFired(c, id);
         assertFalse(StudyAlarms.list(c).get(0).optBoolean("enabled", true));
     }
+
+    @Test public void alarmAndHabitDeletesRecordTombstones() throws Exception {
+        assertTrue(StudyAlarms.save(c, "alarm-del-1", 7, 0, "Wake", 0, true, false, true));
+        StudyAlarms.delete(c, "alarm-del-1");
+        assertTrue(Prefs.get(c).getString("sync_deleted_ids_v1", "[]").contains("alarm-del-1"));
+
+        JSONArray h = new JSONArray().put(new JSONObject().put("id", "habit-del-1").put("title", "Read"));
+        DisciplineHabits.save(c, h);
+        DisciplineHabits.remove(c, "habit-del-1");
+        assertTrue(Prefs.get(c).getString("sync_deleted_ids_v1", "[]").contains("habit-del-1"));
+    }
+
+    @Test public void mergeArraysByIdRespectsTombstonesAndPreservesLocalNoId() throws Exception {
+        JSONArray cloud = new JSONArray()
+                .put(new JSONObject().put("id", "keep").put("title", "Cloud Keep"))
+                .put(new JSONObject().put("id", "dead").put("title", "Dead"))
+                .put(new JSONObject().put("title", "NoId Shared"));
+        JSONArray local = new JSONArray()
+                .put(new JSONObject().put("id", "keep").put("title", "Local Keep"))
+                .put(new JSONObject().put("id", "dead").put("title", "Dead"))
+                .put(new JSONObject().put("title", "NoId Shared"))
+                .put(new JSONObject().put("title", "NoId Local Only"));
+        java.util.Set<String> dead = new java.util.HashSet<>(java.util.Collections.singletonList("dead"));
+        JSONArray merged = SupabaseClient.mergeArraysById(local, cloud, dead);
+        assertEquals(3, merged.length());
+        assertEquals("Local Keep", merged.getJSONObject(0).getString("title"));
+    }
 }

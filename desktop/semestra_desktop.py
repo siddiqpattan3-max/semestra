@@ -1027,6 +1027,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "message": "Invalid workspace payload."}); return
             with STATE_LOCK:
                 ws = load_workspace()
+                prev_pp = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
+                prev_dead = [str(x) for x in (prev_pp.get("deleted_ids") or []) if x]
                 prev_ids = {
                     str(x.get("id")) for list_k in ("tasks_json", "cards_json", "alarms_json", "habits_json", "schedules_json")
                     for x in (ws.get(list_k) or []) if isinstance(x, dict) and x.get("id")
@@ -1039,9 +1041,10 @@ class Handler(BaseHTTPRequestHandler):
                     for x in (ws.get(list_k) or []) if isinstance(x, dict) and x.get("id")
                 }
                 removed = [rid for rid in (prev_ids - new_ids) if rid]
-                if removed:
-                    pp = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
-                    dead = list(dict.fromkeys([*(pp.get("deleted_ids") or []), *removed]))[-400:]
+                pp = ws.get("profile_prefs_json") if isinstance(ws.get("profile_prefs_json"), dict) else {}
+                in_dead = [str(x) for x in (pp.get("deleted_ids") or []) if x]
+                if prev_dead or in_dead or removed:
+                    dead = list(dict.fromkeys([*prev_dead, *in_dead, *removed]))[-400:]
                     pp["deleted_ids"] = dead
                     ws["profile_prefs_json"] = pp
                 ws["_local_dirty"] = True

@@ -152,6 +152,95 @@ class SemestraDesktopTests(unittest.TestCase):
             finally:
                 we.DATA_DIR, we.WALLPAPER_PNG = orig_files
 
+    def test_merge_tombstones_union_and_cap(self) -> None:
+        local_pp = {"deleted_ids": [f"id-{i}" for i in range(250)]}
+        cloud_pp = {"deleted_ids": [f"id-{i}" for i in range(200, 460)]}
+        merged = sd._merge_tombstones(local_pp, cloud_pp)
+        self.assertEqual(len(merged), 400)
+        self.assertIn("id-459", merged)
+
+    def test_smart_sync_merges_when_local_has_data_without_cloud_ts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            orig = (
+                sd.DATA_DIR, sd.WORKSPACE_FILE, sd.SESSION_FILE, sd.PROFILE_FILE,
+                sd.ensure_fresh_token, sd.load_session, sd.supabase_request,
+                sd.apply_wallpaper_if_enabled,
+            )
+            pushed: list[dict] = []
+            try:
+                sd.DATA_DIR = tmp
+                sd.WORKSPACE_FILE = tmp / "workspace.json"
+                sd.SESSION_FILE = tmp / "session.json"
+                sd.PROFILE_FILE = tmp / "profile.json"
+                sd.SESSION_FILE.write_text(json.dumps({"access_token": "tok", "user": {"id": "u1"}}))
+                sd.ensure_fresh_token = lambda: "tok"
+                sd.apply_wallpaper_if_enabled = lambda force=False, apply_now=True: {}
+                sd._write_json(sd.WORKSPACE_FILE, {
+                    "tasks_json": [{"id": "loc1", "title": "Local Offline"}],
+                    "focus_stats_json": {"history": {}},
+                    "profile_prefs_json": {},
+                    "_local_dirty": False,
+                    "_cloud_updated_at": "",
+                })
+
+                def fake_sb(method, path, token=None, body=None, prefer=None, timeout=20):
+                    if method == "GET" and "/rest/v1/profiles" in path:
+                        return (200, [])
+                    if method == "GET" and "/rest/v1/workspace_snapshots" in path:
+                        return (200, [{"updated_at": "2026-12-26T12:00:00+00:00", "tasks_json": [{"id": "cld1", "title": "Cloud"}]}])
+                    if method == "POST" and "/rest/v1/workspace_snapshots" in path:
+                        pushed.append(body)
+                        return (200, [{"updated_at": "2026-12-26T12:05:00+00:00"}])
+                    return (200, [])
+
+                sd.supabase_request = fake_sb
+                res = sd.smart_sync()
+                self.assertTrue(res.get("ok"))
+                self.assertEqual({t["id"] for t in sd.load_workspace()["tasks_json"]}, {"loc1", "cld1"})
+                self.assertEqual(len(pushed), 1)
+            finally:
+                (
+                    sd.DATA_DIR, sd.WORKSPACE_FILE, sd.SESSION_FILE, sd.PROFILE_FILE,
+                    sd.ensure_fresh_token, sd.load_session, sd.supabase_request,
+                    sd.apply_wallpaper_if_enabled,
+                ) = orig
+
+    def test_focus_history_list_entry_folds_into_dict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            orig = (
+                sd.DATA_DIR, sd.WORKSPACE_FILE, sd.SESSION_FILE, sd.PROFILE_FILE,
+                sd.ensure_fresh_token, sd.load_session, sd.supabase_request,
+                sd.apply_wallpaper_if_enabled,
+            )
+            try:
+                sd.DATA_DIR = tmp
+                sd.WORKSPACE_FILE = tmp / "workspace.json"
+                sd.SESSION_FILE = tmp / "session.json"
+                sd.PROFILE_FILE = tmp / "profile.json"
+                sd.SESSION_FILE.write_text(json.dumps({"access_token": "tok", "user": {"id": "u1"}}))
+                sd.ensure_fresh_token = lambda: "tok"
+                sd.apply_wallpaper_if_enabled = lambda force=False, apply_now=True: {}
+                sd._write_json(sd.WORKSPACE_FILE, {
+                    "tasks_json": [],
+                    "focus_stats_json": {"history": {"2026-12-25": 20}},
+                    "profile_prefs_json": {},
+                })
+                sd.supabase_request = lambda method, path, **kw: (
+                    (200, []) if "/rest/v1/profiles" in path
+                    else (200, [{"updated_at": "2026-12-26T10:00:00+00:00", "tasks_json": [], "focus_stats_json": {"history": [{"date": "2026-12-25", "minutes": 45}]}}])
+                )
+                res = sd.pull_from_cloud(merge_local=True)
+                self.assertTrue(res.get("ok"))
+                self.assertEqual(sd.load_workspace()["focus_stats_json"]["history"]["2026-12-25"], 45)
+            finally:
+                (
+                    sd.DATA_DIR, sd.WORKSPACE_FILE, sd.SESSION_FILE, sd.PROFILE_FILE,
+                    sd.ensure_fresh_token, sd.load_session, sd.supabase_request,
+                    sd.apply_wallpaper_if_enabled,
+                ) = orig
+
 
 if __name__ == "__main__":
     unittest.main()

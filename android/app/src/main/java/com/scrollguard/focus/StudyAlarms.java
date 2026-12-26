@@ -111,6 +111,7 @@ final class StudyAlarms {
 
     static void delete(Context context, String id) {
         if (id == null || id.trim().isEmpty()) return;
+        SupabaseClient.recordDeletedId(context, id);
         JSONArray updated = new JSONArray();
         for (JSONObject item : list(context)) {
             if (!id.equals(item.optString("id"))) updated.put(item);
